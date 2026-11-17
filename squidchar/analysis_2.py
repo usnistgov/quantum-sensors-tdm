@@ -1,0 +1,245 @@
+"""
+Rewrite analysis.py 
+
+"""
+import matplotlib
+from matplotlib import pyplot as plt
+from glob import glob
+import re
+import yaml
+from pathlib import Path
+import numpy as np
+from dataclasses import dataclass
+import warnings
+from scipy import stats,signal
+from .analysis_helpers import natural_keys, SquidBiasCircuit, SeriesArrayCircuit, compute_ics, greedy_linear_fit
+
+class SquidMuxQaAnalysis:
+    """
+    This object tries to keep track of parameters about the system and devices that are being
+    analyzed. "pure math" functions have been moved to analysis_helpers.py, i.e. functions that 
+    just take in arrays and output arrays and don't need to know about the devices themselves, like
+    how many rows or columns there are.
+
+    This object can load data, convert it to real units, and automate passing data to the pure math functions
+    to extract usfeul parameters like parasitic, series, and normal resistances, switch and squid Ics, etc.
+
+    This object does not allow you to plot the data. Plotting depends more strongly on the architecture
+    under test, so here we'll just try to return data that's easy to plot and then make plotting scripts
+    on a per-cryostat/per-architecture basis. (some cryostats are better off with one plot per chip, others are 
+    better off with one plot per column, so it's hard to generalize plotting like you can with data)
+    """
+    def __init__(self, config_file):
+        with open(config_file) as yamlfile:
+            self.config = yaml.load(yamlfile, Loader=yaml.FullLoader)
+        cryostat_file = self.config["wiring"]["cryostat"]
+        with open(cryostat_file) as yamlfile:
+            self.cryostat = yaml.load(yamlfile, Loader=yaml.FullLoader)["cryostat"]
+        self.ncols = len(self.config["wiring"]["columns"])
+        self.usedrows = np.array(self.config["wiring"]["rs_sequence"])>=0
+        self.upside_down = True # True for sumo 2a at least. In velma we determine this programmatically from the fitting results
+        # should move that to the config file.
+        
+    def sequence_num_to_row_select(self, seq_num):
+        """
+        for consistency, this will always return a 2-tuple
+        if the mux setup is two-level-switched, it will be (row/pixel select, chip/cluster select)
+        if it's not two-level-switched, it will be (row select, None)
+        """
+        rs = self.config["wiring"]["rs_sequence"][seq_num]
+        if self.config["wiring"]["is_two_level"]:
+            cs = self.config["wiring"]["cs_sequence"][seq_num]
+        else:
+            cs = None
+        return (rs,cs)
+        
+    def load_squid_1_bias_sweep(self, data_location):
+        """
+        Use this to load bias sweep files in "Carl's format" 
+        This is the same for both the null sweep and the sq1b sweep.
+        """
+        data = glob(str(Path(data_location)/"*"))
+        files = sorted(data, key=natural_keys)
+        conf_bias_ramp = self.config["sq1_bias_ramp"]["bias_ramp"]
+        #print(files)
+        bias_arr = np.linspace(conf_bias_ramp["start_dac"],conf_bias_ramp["stop_dac"],conf_bias_ramp["num_steps"])
+        fb_max = []
+        fb_min = []
+        fb_avg = []
+        for i,npzfile in enumerate(files):
+            if "baselines.npz" in npzfile:
+                continue # it's just the 0 bias data again
+            # We sorted the files list, so i should index the bias too
+            raw_data = np.load(npzfile)["fb"] 
+            if self.upside_down:
+                raw_data = -raw_data
+            # right now, all we need from the raw data is min/max/avg.
+            # We can improve the stats later.
+            # raw data has indices [column, row_sequence, time]
+            fb_max.append(np.max(raw_data,axis=2))
+            fb_min.append(np.min(raw_data,axis=2))
+            fb_avg.append(np.mean(raw_data,axis=2))
+        # returned arrays have index [bias_step_number, column, row_sequence] 
+        return(bias_arr, np.array(fb_avg), np.array(fb_min), np.array(fb_max))
+
+    def reduce_squid_1_bias_sweep(self, bias_arr, fb_avg, fb_min, fb_max):
+        sq1b_series_r = np.array(self.cryostat["sq1_bias_series_resistance"])
+        sq1b_dac_v = np.array(self.cryostat["sq1_bias_voltages"])
+        sq1b_circuit = SquidBiasCircuit(r=sq1b_series_r, dac_volts=sq1b_dac_v)
+        bias_tiled = np.broadcast_to(bias_arr, (self.ncols, len(bias_arr))).transpose([1,0])
+        sq1_bias_i = sq1b_circuit.dac_to_i(bias_tiled)
+        # this array now has index [bias_step_number, column] and units A
+        # also sq1_bias_i is the current going through the shunt in parallel with the sq1 chip
+        # plt.figure()
+        # plt.plot(sq1_bias_i[:,1])
+        ssafb_circuit = SeriesArrayCircuit(m=self.cryostat["ssa_mratio"], r=np.array(self.cryostat["ssa_fb_series_resistance"]))
+
+        fb_max = fb_max - fb_avg[0]
+        fb_min = fb_min - fb_avg[0] 
+        fb_max_i = ssafb_circuit.dac_to_i(fb_max.transpose([0,2,1])).transpose([0,2,1])
+        fb_min_i = ssafb_circuit.dac_to_i(fb_min.transpose([0,2,1])).transpose([0,2,1])
+        # The array needs to have the column index as its last index to multiply it by per-column
+        # resistors. That's what the transpose is for. Immediately transpose it back to keep
+        # consistency [bias_step_number, column, row_sequence]
+        device_max_v = ((sq1_bias_i - fb_max_i.transpose([2,0,1])) * np.array(self.cryostat["sq1_shunts"])).transpose([1,2,0])
+        device_min_v = ((sq1_bias_i - fb_min_i.transpose([2,0,1])) * np.array(self.cryostat["sq1_shunts"])).transpose([1,2,0])
+        #This time we transpose the array so that we can subtract it from the bias array (which doesn't know about rows) 
+        # so we make the row number the first index. Again we immediately transpose it back.
+        return fb_max_i, device_max_v, fb_min_i, device_min_v, sq1_bias_i
+
+    def analyze_squid_1_bias_sweep(
+        self, 
+        dev_max_i, 
+        dev_max_v, 
+        dev_min_i, 
+        dev_min_v,
+        rn_rs_rp_fit_points=(-16,-1), #  not used yet.
+        ic_iterations=16, # TODO: allow specifying number of fit points, and then calculate overlapping regions to perform fits on
+    ):
+        """
+        Load and reduce give us the IV curves in good units, now we can analyze the 
+        curves to give us numbers like Ic and mod depth. Also necessary before resistances can be disentangled.
+        """
+        # sorry to change the names up, but dev and fb are kind of the same thing and I now want consistency. I can change the others later.
+        # At some point scipy added an axis argument to linregress, so we can avoid some for loops
+
+        dev_max_i = dev_max_i[:,:,self.usedrows]
+        dev_max_v = dev_max_v[:,:,self.usedrows]
+        dev_min_v = dev_min_v[:,:,self.usedrows]
+        dev_min_i = dev_min_i[:,:,self.usedrows]
+        return compute_ics(
+            dev_max_i,
+            dev_max_v,
+            dev_min_i,
+            dev_min_v,
+            ic_iterations
+        )
+        
+
+    def analyze_sq1_null_sweep(
+        self,
+        dev_max_i, 
+        dev_max_v, 
+        dev_min_i, 
+        dev_min_v
+    ):
+        # old code relied a lot on hardcoding which values in the sequence meant what.
+        # Let's try to avoid that. 
+
+        pass
+        
+    def determine_num_cells_in_series(self):
+        # for the null sweep, we can determine how many cells are placed in series in any given configuration.
+        # When a chip select is on, the number of cells in series is equal to the number of real states where that chip select is on
+        # and vice versa.
+        pass
+
+    def get_diagnostic_single_states(self):
+        """
+        Goes through the yaml files that were loaded at instantiation and returns a list of sequence 
+        numbers corresponding to the "single states" where only a single chip/cluster select or row/pixel select is active
+        Also makes sure that list is deduplicated (original diag state cringe config has several duplicate sequence elements)
+        And returns the num
+        """
+        diagnostic_states = self.config["wiring"]["null_sweep"]
+        # This list has length equal to the sequence length of the cringe configuration
+        # and each element is a list of which bad16 line is active during that sequence element
+        single_state_indices = []
+        single_states_used = [] # for deduplication
+        for i,state_vector in enumerate(diagnostic_states):
+            if len(state_vector) == 1 and state_vector[0] not in single_states_used:
+                single_state_indices.append(i)
+                single_states_used.append(state_vector[0])
+        return single_state_indices
+                
+    def get_diagnostic_all_states(self):
+        """
+        Goes through the yaml files that were loaded at instantiation and returns a list of sequence 
+        numbers corresponding to the states where all PS are closed, all CS are closed, and all switches are closed.
+
+        The name of this function should be read as getting the states that have "all" of something, as opposed 
+        to reading it as getting "all diagnostic states"
+
+        Returns a 4-tuple of states:
+        (all cs open, all ps open, all open, all closed) (these are indices to the null_sweep sequence)
+        """
+        diagnostic_states = self.config["wiring"]["null_sweep"]
+        # This list has length equal to the sequence length of the cringe configuration
+        # and each element is a list of which bad16 line is active during that sequence element
+        chip_selects = set(self.config["wiring"]["cs_sequence"]) - set([-1]) # I'm using chip and cluster interchangeably for the purpose of the code
+        row_selects = set(self.config["wiring"]["rs_sequence"]) - set([-1])
+        all_states_indices = [-1,-1,-1,-1] # (all cs open, all ps open, all open, all closed)
+        for i,state_vector in enumerate(diagnostic_states):
+            if set(state_vector) == chip_selects:
+                # check if this is the all cs open state
+                all_states_indices[0] = i
+            
+            if set(state_vector) == row_selects:
+                all_states_indices[1] = i
+
+            if set(state_vector) == row_selects.union(chip_selects):
+                all_states_indices[2] = i
+
+            if all_states_indices[3] == -1 and len(state_vector) == 0:
+                # There are probably many "all off" states, so take the 1st one.
+                # The original code took the 2nd one, but it shouldn't matter...
+                all_states_indices[3] = i
+
+        if -1 in all_states_indices:
+            raise RuntimeError("Could not find all diagnostic states. Check the null_sweep array in your yaml file")
+        return tuple(all_states_indices)
+
+    def get_rpara_from_null_sweep(self, dev_max_i, dev_max_v, lin_fit_step_size=5):
+        # r_para is the slope of the non-all-off states starting from v=i=0
+        
+        states = self.get_diagnostic_single_states()
+        diagnostic_single_max_i = dev_max_i[:,:,states]
+        diagnostic_single_max_v = dev_max_v[:,:,states]
+        
+        slopes, intercepts, npoints = greedy_linear_fit(diagnostic_single_max_i, diagnostic_single_max_v, lin_fit_step_size)
+
+        return slopes
+
+    def calculate_switch_ics(
+        self,
+        dev_max_i, 
+        dev_max_v, 
+        dev_min_i, 
+        dev_min_v,
+        ic_iterations=16
+    ):
+        """
+        Given the iv data for the null state sweep, compute the switch IC.
+        Returns (ics_max, ics_min)
+        where each element of the tuple is an array with dimensions [column, (cs open, ps open, all closed)]
+        """
+        states = self.get_diagnostic_all_states()
+        states = (states[0],states[1],states[3])
+        return compute_ics(
+            dev_max_i[:,:,states], 
+            dev_max_v[:,:,states], 
+            dev_min_i[:,:,states], 
+            dev_min_v[:,:,states],
+            ic_iterations
+        )
+              
