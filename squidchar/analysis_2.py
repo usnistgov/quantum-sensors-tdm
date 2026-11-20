@@ -127,14 +127,22 @@ class SquidMuxQaAnalysis:
         dev_max_v = dev_max_v[:,:,self.usedrows]
         dev_min_v = dev_min_v[:,:,self.usedrows]
         dev_min_i = dev_min_i[:,:,self.usedrows]
-        return compute_ics(
+        icmax,icmin,rs_plus_rp=compute_ics(
             dev_max_i,
             dev_max_v,
             dev_min_i,
             dev_min_v,
             ic_iterations
         )
-        
+        rnrsrp_start, rnrsrp_end = rn_rs_rp_fit_points
+        rnrsrp_fits = stats.linregress(dev_min_i[rnrsrp_start:rnrsrp_end], dev_min_v[rnrsrp_start:rnrsrp_end], axis=0)
+        self.sq1_icmax = icmax
+        self.sq1_icmin = icmin
+        self.rs_plus_rp = rs_plus_rp
+        self.rn_plus_rs_plus_rp = rnrsrp_fits.slope
+        delta_i = dev_max_i-dev_min_i
+        self.imod_max = np.max(delta_i, axis=0)
+        return icmax,icmin, rs_plus_rp, rnrsrp_fits.slope 
 
     def analyze_sq1_null_sweep(
         self,
@@ -217,7 +225,7 @@ class SquidMuxQaAnalysis:
         diagnostic_single_max_v = dev_max_v[:,:,states]
         
         slopes, intercepts, npoints = greedy_linear_fit(diagnostic_single_max_i, diagnostic_single_max_v, lin_fit_step_size)
-
+        self.rpara = slopes
         return slopes
 
     def calculate_switch_ics(
@@ -230,16 +238,17 @@ class SquidMuxQaAnalysis:
     ):
         """
         Given the iv data for the null state sweep, compute the switch IC.
-        Returns (ics_max, ics_min)
+        Returns (ics_max, ics_min, rp_slope)
         where each element of the tuple is an array with dimensions [column, (cs open, ps open, all closed)]
         """
         states = self.get_diagnostic_all_states()
         states = (states[0],states[1],states[3])
-        return compute_ics(
+        self.switch_ics = compute_ics(
             dev_max_i[:,:,states], 
             dev_max_v[:,:,states], 
             dev_min_i[:,:,states], 
             dev_min_v[:,:,states],
             ic_iterations
         )
-              
+        return self.switch_ics 
+
