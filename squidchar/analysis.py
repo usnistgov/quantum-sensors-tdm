@@ -10,36 +10,9 @@ import re
 import warnings
 
 # Note: most arrays have indices [bias, fb/err, column, row, time]
-from .analysis_helpers import natural_keys, SeriesArrayCircuit, SquidBiasCircuit, InputCircuit
+from .analysis_helpers import natural_keys, SeriesArrayCircuit, SquidBiasCircuit, InputCircuit, align_ramp
 
-def align_ramp(data, ramp_row=-1):
-    """
-    Measurements of time series for different bias values will have different
-    phases with respect to thie triangle signal. This routine reads the triangle
-    and syncs all the data.
-    We assume data is an array indexed by [bias, fb/err, column, row, time]
-    :param ramp_row: optionally specify which row the triangle signal was echoed to during data collection.
-        If this parameter is not specified we assume it's on the last row. 
-    """
-    for i in range(data.shape[0]):
-        data_run = data[i,0] # simplify no. of indices by extracting the only one 
-        # we are looking at right now: feedback of whichever bias run are we on
-        ramp = data_run[0,ramp_row] # all column ramps should be same, look only at 0
-        ramp_min = np.min(ramp) # probably 0 but better to be general
-        start_idx = 0
-        if ramp[0] == ramp_min and ramp[-1] == ramp_min:
-            # this is the edge case.
-            # If that conditional is true, np.argmin will return 0 though the beginning
-            # of the ramp is actually near the end of the array.
-            # So we flag the rest of the data points near the beginning of the array
-            # that are equal to the min value
-            while ramp[start_idx] == ramp_min:
-                start_idx+= 1 # there's certainly a better way to do this but it's not worth it
-                # this while loop will run one in 8192 times under normal conditions
-                # and will only take one step.
-        min_idx = ramp[start_idx:].argmin() + start_idx
-        data[i] = np.roll(data[i], -min_idx, axis=3)
-    return data
+
 
 def load_big_ramp(file_pattern):
     """

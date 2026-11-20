@@ -30,31 +30,41 @@ class DacCircuit:
             if self.r == type(self).r:
                 warnings.warn(f"your {type(self)} resistance may not have been calibrated: 1% error potentially")
         except ValueError: 
-            pass
+            # assume it's a numpy array
+            if np.all(self.r==self.r[0]):
+                warnings.warn(f"The resistances in your {type(self)} may not be calibrated")
         try:
             if self.dac_volts == type(self).dac_volts:
                 warnings.warn(f"your {type(self)} dac_volts may not have been calibrated: potential for 10% error")
         except ValueError: 
-            pass
+            # assume it's a numpy array
+            if np.all(self.dac_volts==self.dac_volts[0]):
+                warnings.warn(f"The dac volts in your {type(self)} may not be calibrated")
         return dac * self.dac_volts / (2**self.dac_bits - 1)
 
     def dac_to_i(self, dac):
         return self.dac_to_v(dac) / self.r
 
 @dataclass
-class SeriesArrayCircuit(DacCircuit):
-    # A single series array circuit
-    m: float = 2.35 # M is M_in/M_fb 2.35 is the value for sa13ax, which is in sumo 1.
-    r: float = 5100 # this r is resistance in series with ssafb
-
+class SquidFeedbackCircuit(DacCircuit):
+    r: float = 2000
+    m: float = 4 
     def dac_to_i(self, ssa_fb):
         # This is CRATE feedback.
         # Also theoretically the value you get back will have
-        # an arbitrary offset.
+        # an arbitrary offset, so maybe subtract a zero point first.
         return self.dac_to_v(ssa_fb) / self.m / self.r
 
     def ssa_fb_to_sq1_i(self, ssa_fb):
         return self.dac_to_i(ssa_fb)
+
+
+@dataclass
+class SeriesArrayCircuit(SquidFeedbackCircuit):
+    # A single series array circuit
+    m: float = 2.35 # M is M_in/M_fb 2.35 is the value for sa13ax, which is in sumo 1.
+    r: float = 5100 # this r is resistance in series with ssafb
+
 
 @dataclass
 class SquidBiasCircuit(DacCircuit):
@@ -70,11 +80,6 @@ class SquidBiasCircuit(DacCircuit):
         # current goes through the switches.
         return self.dac_to_i(sq1_bias)
 
-
-@dataclass
-class SquidFeedbackCircuit(DacCircuit):
-    r: float = 2000
-
 @dataclass
 class RowSelectCircuit(DacCircuit):
     r: float = 1000
@@ -82,6 +87,47 @@ class RowSelectCircuit(DacCircuit):
 @dataclass
 class InputCircuit(DacCircuit):
     r: float = 10000 
+
+def align_ramp(data, ramp_row=-1):
+    """
+    Measurements of time series for different bias values will have different
+    phases with respect to thie triangle signal. This routine reads the triangle
+    and syncs all the data.
+    We assume data is an array indexed by [bias, fb/err, column, row, time]
+    :param ramp_row: optionally specify which row the triangle signal was echoed to during data collection.
+        If this parameter is not specified we assume it's on the last row. 
+    """
+    for i in range(data.shape[0]):
+        data_run = data[i,0] # simplify no. of indices by extracting the only one 
+        # we are looking at right now: feedback of whichever bias run are we on
+        aligned = align_single_ramp(data_run,ramp_row)
+        data[i] = aligned
+    return data
+
+def align_single_ramp(data,ramp_row):
+    # input array should have indices [column, row, time]
+    ramp = data[0,ramp_row] # all column ramps should be same, look only at 0
+    # though the crate CAN get out of sync...
+    ramp_min = np.min(ramp) # probably 0 but better to be general
+    start_idx = 0
+    if ramp[0] == ramp_min and ramp[-1] == ramp_min:
+        # this is the edge case.
+        # If that conditional is true, np.argmin will return 0 though the beginning
+        # of the ramp is actually near the end of the array.
+        # So we flag the rest of the data points near the beginning of the array
+        # that are equal to the min value
+        print("you won the ramp alignment edge case lottery!")
+        while ramp[start_idx] == ramp_min:
+            start_idx+= 1 # there's certainly a better way to do this but it's not worth it
+            # this while loop will run one in 8192 times under normal conditions
+            # and will only take one step.
+            # however now there's another cryostat that has its default triangle params 
+            # having dwell=4 meaning it stays for 16 points at each dac value
+            # so this while loop will run 1 in 512 times and take an average of maybe like 8 steps
+            # If you forgot to activate your ramp, this function will raise an IndexError
+    min_idx = ramp[start_idx:].argmin() + start_idx
+    return np.roll(data, -min_idx, axis=2)
+
 
 def greedy_linear_fit(
     x_data,
