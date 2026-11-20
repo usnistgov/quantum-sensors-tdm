@@ -28,6 +28,33 @@ class SquidMuxQaAnalysis:
     under test, so here we'll just try to return data that's easy to plot and then make plotting scripts
     on a per-cryostat/per-architecture basis. (some cryostats are better off with one plot per chip, others are 
     better off with one plot per column, so it's hard to generalize plotting like you can with data)
+    
+    fields that eventually get added to this object:
+    analyze_squid_1_bias_sweep:
+        rn_plus_rs_plus_rp
+        rs_plus_rp
+        sq1_icmax
+        sq1_icmin
+        imod_max
+
+    get_rpara_from_null_sweep:
+        rpara
+
+    calculate_switch_ics:
+        switch_ics
+
+    make_column_params_table:
+        column_params_table
+
+    make_row_params_table:
+        row_params_table
+        rseries
+        rnormal
+
+    I haven't kept good track of the order you should run things in. 
+    I think it's as simple as get_rpara_from_null_sweep calculate_switch_ics and analyze_squid_1_bias_sweep
+    need to happen before make_row_params_table or make_column_params_table, 
+    and if you don't it'll raise an AttributeError
     """
     def __init__(self, config_file):
         with open(config_file) as yamlfile:
@@ -160,6 +187,7 @@ class SquidMuxQaAnalysis:
         # for the null sweep, we can determine how many cells are placed in series in any given configuration.
         # When a chip select is on, the number of cells in series is equal to the number of real states where that chip select is on
         # and vice versa.
+        # though it turns out that this info was really only used in the "sanity check" plot
         pass
 
     def get_diagnostic_single_states(self):
@@ -188,7 +216,7 @@ class SquidMuxQaAnalysis:
         The name of this function should be read as getting the states that have "all" of something, as opposed 
         to reading it as getting "all diagnostic states"
 
-        Returns a 4-tuple of states:
+        Returns a 4-tuple of state indices:
         (all cs open, all ps open, all open, all closed) (these are indices to the null_sweep sequence)
         """
         diagnostic_states = self.config["wiring"]["null_sweep"]
