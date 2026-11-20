@@ -64,18 +64,39 @@ class SquidMuxQaAnalysis:
             self.cryostat = yaml.load(yamlfile, Loader=yaml.FullLoader)["cryostat"]
         self.ncols = len(self.config["wiring"]["columns"])
         self.usedrows = np.array(self.config["wiring"]["rs_sequence"])>=0
-        self.upside_down = True # True for sumo 2a at least. In velma we determine this programmatically from the fitting results
-        # should move that to the config file.
-        
+        self.polarity = self.config["wiring"]["fb_polarity"]
+        assert np.abs(self.polarity)==1, "polarity must be 1 or -1"
+
+
     def sequence_num_to_row_select(self, seq_num):
         """
         for consistency, this will always return a 2-tuple
         if the mux setup is two-level-switched, it will be (row/pixel select, chip/cluster select)
         if it's not two-level-switched, it will be (row select, None)
+
         """
-        rs = self.config["wiring"]["rs_sequence"][seq_num]
+
+        rs_sequence = self.config["wiring"]["rs_sequence"]
+        if "bad16_to_ps_map" in self.cryostat["crate"]:
+            ps_sequence_map = self.cryostat["crate"]["bad16_to_ps_map"]
+            ps_sequence_map[-1]=-1
+            ps_sequence = [ps_sequence_map[badchan] for badchan in rs_sequence]
+        else:
+            ps_sequence = rs_sequence
+        ps_sequence = np.array(ps_sequence)
+        rs = ps_sequence[seq_num]
+
         if self.config["wiring"]["is_two_level"]:
-            cs = self.config["wiring"]["cs_sequence"][seq_num]
+            cs_bad16_sequence = self.config["wiring"]["cs_sequence"]
+            if "bad16_to_cs_map" in self.cryostat["crate"]:
+                cs_sequence_map = self.cryostat["crate"]["bad16_to_cs_map"]
+                cs_sequence_map[-1]=-1
+                cs_sequence = [cs_sequence_map[badchan] for badchan in cs_bad16_sequence] 
+            else:
+                cs_sequence = cs_bad16_sequence
+            cs_sequence = np.array(cs_sequence)
+            cs = cs_sequence[seq_num]
+            
         else:
             cs = None
         return (rs,cs)
@@ -98,8 +119,10 @@ class SquidMuxQaAnalysis:
                 continue # it's just the 0 bias data again
             # We sorted the files list, so i should index the bias too
             raw_data = np.load(npzfile)["fb"] 
-            if self.upside_down:
-                raw_data = -raw_data
+            raw_data = self.polarity*raw_data
+            # be aware that this also sets the polarity of the triangle, which probably isn't what you want.
+            #it doesnt matter here but might in other cases
+
             # right now, all we need from the raw data is min/max/avg.
             # We can improve the stats later.
             # raw data has indices [column, row_sequence, time]
@@ -108,6 +131,11 @@ class SquidMuxQaAnalysis:
             fb_avg.append(np.mean(raw_data,axis=2))
         # returned arrays have index [bias_step_number, column, row_sequence] 
         return(bias_arr, np.array(fb_avg), np.array(fb_min), np.array(fb_max))
+
+    def load_detector_bias_sweep(self,data_location):
+        """ This is just a single file. Assumes carl's format"""
+        pass
+
 
     def reduce_squid_1_bias_sweep(self, bias_arr, fb_avg, fb_min, fb_max):
         sq1b_series_r = np.array(self.cryostat["sq1_bias_series_resistance"])
@@ -119,7 +147,17 @@ class SquidMuxQaAnalysis:
         # also sq1_bias_i is the current going through the shunt in parallel with the sq1 chip
         # plt.figure()
         # plt.plot(sq1_bias_i[:,1])
-        ssafb_circuit = SeriesArrayCircuit(m=self.cryostat["ssa_mratio"], r=np.array(self.cryostat["ssa_fb_series_resistance"]))
+        ssafb_loc=self.config["wiring"]["ssa_fb"].lower()
+        try:
+            ssafb_dac_volts = np.array(self.cryostat["crate"][f"dfb_{ssafb_loc}_voltages"])
+        except IndexError:
+            print("Check your config files to ensure that your wiring/sq1_fb value is A or B")
+            raise
+        ssafb_circuit = SeriesArrayCircuit(
+            m=self.cryostat["ssa_mratio"], 
+            r=np.array(self.cryostat["ssa_fb_series_resistance"]),
+            dac_volts=ssafb_dac_volts
+        )
 
         fb_max = fb_max - fb_avg[0]
         fb_min = fb_min - fb_avg[0] 
