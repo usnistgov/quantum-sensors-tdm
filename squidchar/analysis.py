@@ -10,62 +10,7 @@ import re
 import warnings
 
 # Note: most arrays have indices [bias, fb/err, column, row, time]
-
-@dataclass
-class DacCircuit:
-    r: float = 1 # plain r is always the resistance in series with the voltage source
-    dac_bits: int = 14
-    dac_volts: float = 1
-
-    def dac_to_v(self, dac):
-        if self.r == type(self).r:
-            warnings.warn(f"your {type(self)} resistance may not have been calibrated: 1% error potentially")
-        if self.dac_volts == type(self).dac_volts:
-            warnings.warn(f"your {type(self)} dac_volts may not have been calibrated: potential for 10% error")
-        return dac * self.dac_volts / (2**self.dac_bits - 1)
-
-    def dac_to_i(self, dac):
-        return self.dac_to_v(dac) / self.r
-
-@dataclass
-class SeriesArrayCircuit(DacCircuit):
-    # A single series array circuit
-    m: float = 2.35 # M is M_in/M_fb
-    r: float = 5100
-
-    def ssa_fb_to_sq1_i(self, ssa_fb):
-        # This is CRATE feedback.
-        # Also theoretically the value you get back will have
-        # an arbitrary offset.
-        return self.dac_to_i(ssa_fb) / self.m
-
-@dataclass
-class SquidBiasCircuit(DacCircuit):
-    r: float = 5100 
-    shunt_r: float = 1
-    series_r: float = 0.5
-    dac_bits: int = 16
-    dac_volts: float = 2.5
-
-    def sq1b_to_i_closed(self, sq1_bias):
-        # sq1 is biased via tower
-        # when all switches are closed, we can assume all the
-        # current goes through the switches.
-        return self.dac_to_i(sq1_bias)
-
-
-@dataclass
-class SquidFeedbackCircuit(DacCircuit):
-    r: float = 2000
-
-@dataclass
-class RowSelectCircuit(DacCircuit):
-    r: float = 1000
-
-@dataclass
-class InputCircuit(DacCircuit):
-    r: float = 10000 
-
+from .analysis_helpers import natural_keys, SeriesArrayCircuit, SquidBiasCircuit, InputCircuit
 
 def align_ramp(data, ramp_row=-1):
     """
@@ -95,19 +40,6 @@ def align_ramp(data, ramp_row=-1):
         min_idx = ramp[start_idx:].argmin() + start_idx
         data[i] = np.roll(data[i], -min_idx, axis=3)
     return data
-
-
-def atoi(text):
-    return int(text) if text.isdigit() else text
-
-def natural_keys(text):
-    '''
-    alist.sort(key=natural_keys) sorts in human order, i.e., 1,2,3,10,11,20 instead of 1,10,11,2,20,3
-    http://nedbatchelder.com/blog/200712/human_sorting.html
-    (See Toothy's implementation in the comments)
-    https://stackoverflow.com/questions/5967500/how-to-correctly-sort-a-string-with-a-number-inside
-    '''
-    return [ atoi(c) for c in re.split(r'(\d+)', text) ]
 
 def load_big_ramp(file_pattern):
     """
