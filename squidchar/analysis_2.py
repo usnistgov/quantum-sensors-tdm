@@ -12,8 +12,9 @@ import numpy as np
 from dataclasses import dataclass
 import warnings
 from scipy import stats,signal
-from .analysis_helpers import natural_keys, SquidBiasCircuit, SeriesArrayCircuit, compute_ics, greedy_linear_fit
-
+from .analysis_helpers import natural_keys, SquidBiasCircuit, SeriesArrayCircuit, compute_ics
+from .analysis_helpers import greedy_linear_fit, SquidFeedbackCircuit, InputCircuit, align_single_ramp
+from .analysis_helpers import triangle_dwell_time_averaging
 class SquidMuxQaAnalysis:
     """
     This object tries to keep track of parameters about the system and devices that are being
@@ -317,3 +318,168 @@ class SquidMuxQaAnalysis:
         )
         return self.switch_ics 
 
+    def make_column_parameters_table(self):
+        column_names = self.config["wiring"]["columns"]
+        ic_sw_max, ic_sw_min, _ = self.switch_ics
+        ic_sw_max *= 1e6
+        ic_sw_min *= 1e6
+        self.column_params_table = pd.DataFrame({
+            "Column Index":list(range(len(column_names))),
+            "Col":column_names,
+            "CS Open Min (uA)":ic_sw_min[:,0], 
+            "CS Open Max (uA)":ic_sw_max[:,0],
+            "PS Open Min (uA)":ic_sw_min[:,1],
+            "PS Open Max (uA)":ic_sw_max[:,1],
+            "All Closed Min (uA)":ic_sw_min[:,2],
+            "All Closed Max (uA)":ic_sw_max[:,2]
+        })
+        # todo: add statistics columns.
+        return self.column_params_table
+        
+    def make_row_params_table(self):
+        column_names = np.array(self.config["wiring"]["columns"])
+        # strap in, folks, we're going to be doing a lot of fancy indexing.
+        icmax_arr = self.sq1_icmax*1e6
+        icmin_arr = self.sq1_icmin*1e6
+        dimax_arr = self.imod_max*1e6
+        rs_T=self.rs_plus_rp.T - np.median(self.rpara,axis=1) # should only be 1 rpara for each column
+        self.rseries = rs_T.T
+        self.rnormal = self.rn_plus_rs_plus_rp - self.rs_plus_rp
+        arr_shape = icmax_arr.shape
+        col,seq = np.mgrid[0:arr_shape[0],0:arr_shape[1]]
+        # col and row are both arrays of shape arr_shape. The col array contains the column number of every element,
+        # and the seq array contains the sequence index of every element.
+        rs,cs = self.sequence_num_to_row_select(seq)
+        self.row_params_table = pd.DataFrame({
+            "Col":column_names[col.flatten()],
+            "CS":cs.flatten(),
+            "PS":rs.flatten(), # dangit, I've been calling it RS this whole time
+            "Icmin (uA)":icmin_arr.flatten(),
+            "Icmax (uA)":icmax_arr.flatten(),
+            "dImax (uA)":dimax_arr.flatten(),
+            "Rs (Ohms)":self.rseries.flatten(),
+            "Rn (Ohms)":self.rnormal.flatten(),
+            "BR (uOhm/mOhm)":self.shunt_bypass_ratio.flatten()*1e3
+        })
+        return self.row_params_table
+        
+    def load_detector_bias_sweep(self,data_location):
+        """
+        I don't yet know whether this will end up being the same as the
+        corresponding ramp for the input ramp test that is performed on 
+        chips that don't have integrated interface circuits
+        It probably will be.
+        """
+        data = np.load(Path(data_location)/"data.npz")["data"] * self.polarity
+        triangle_row = self.config["shared_test_params"]["row_for_triangle_echo"]
+        data[:,triangle_row] *= self.polarity # reset polarity of the triangle row (or do nothing if polarity is 1)
+        return data
+
+
+
+    def reduce_detector_bias_sweep(self, data):
+        """
+        I don't yet know whether this will end up being the same as the
+        corresponding ramp for the input ramp test that is performed on 
+        chips that don't have integrated interface circuits.
+        If all I'm doing is converting the data from DAC to current, it should be.
+        Wait, maybe not. I think in the sumo1 cryostat we had been servoing on the series array
+        still when taking input ramp data.
+        """
+        
+        # servoing on sq1 for db sweep. This is not always the case, and will need updated for sumo1. Or we change sumo1 to servo on sq1. shrug.
+        assert self.config["input_ramp"]["servo_on"]=="sq1", "need code update to handle ssa-servoed input ramps"
+        sq1fb_loc=self.config["wiring"]["sq1_fb"].lower()
+        try:
+            sq1fb_dac_volts = np.array(self.cryostat["crate"][f"dfb_{sq1fb_loc}_voltages"])
+        except IndexError:
+            print("Check your config files to ensure that your wiring/sq1_fb value is A or B")
+            raise
+        
+        sq1fb_circuit=SquidFeedbackCircuit(
+            m=self.config["chip_info"]["sq1_min"]/self.config["chip_info"]["sq1_mfb"],
+            r=np.array(self.cryostat["sq1_fb_series_resistance"]),
+            dac_volts=np.array(sq1fb_dac_volts)
+        )
+        db_circuit = InputCircuit(
+            r=np.array(self.cryostat["db_series_resistance"]),
+            dac_volts=np.array(self.cryostat["crate"]["db_voltages"])
+        )
+        triangle_row = self.config["shared_test_params"]["row_for_triangle_echo"]
+        aligned_data=align_single_ramp(data, triangle_row)
+        # now we know that aligned_data[:,:,0] has triangle=0
+        # depending on the value of dwell there could be more.
+        # or we could do it carl's way
+        #zero_point_indices = aligned_data[0,triangle_row]==0
+        #zero_point = np.mean(aligned_data[:,:,zero_point_indices],axis=2)
+        # that wins us like 0.8 dac units. As Hannes would say, if your experiment relies
+        # on 0.8 dac units, you've designed your experiment wrong.
+        shifted_data = (aligned_data.transpose(2,0,1) - aligned_data[:,:,0]).transpose(1,2,0)
+        #shifted_data = (aligned_data.transpose(2,0,1) - zero_point).transpose(1,2,0)
+        scaled_data = sq1fb_circuit.dac_to_i(shifted_data.transpose(1,2,0)).transpose(2,0,1)
+        # Keep pulling the trick where you transpose the data so that its last dimension matches the 
+        # dimension of whatever you want to multiply by, which is column-wise resistors in this case
+        scaled_triangle = db_circuit.dac_to_i(shifted_data[:,triangle_row].T).T # (.T is the same as transpose(1,0)
+        # unfortunately the triangle row in scaled_data now contains junk (an incorrectly scaled triangle)
+        # let's fix this to prevent confusion
+        scaled_data[:,triangle_row] = scaled_triangle
+        return scaled_data, scaled_triangle
+
+    def analyze_db_sweep_sq1_servo(self, data, triangle):
+        """
+        If you're analyzing an input ramp data set that servoed on SQ1, use
+        this function. If you servoed on the SSA, we'd need a different function.
+        """
+        data = data[:,self.usedrows]
+        # since we servoed on sq1, there should be a simple linear response between
+        # the triangle and the data. The meaning of that line will be different on 
+        # different devices, however. For now we're assuming you have a bypass resistor
+        # and output the slope of these lines as the ratio of your shunt/bypass resistance
+
+        # The triangle has shape [columns, time], and to do an efficient linear fit we can 
+        # instead broadcast it to shape [columns, rows, time]. But broadcast_to alwas puts existing
+        # dimensions last, so we need to broadcast it to [rows,columns,time] first and then transpose
+        bcast_arg = [data.shape[1], data.shape[0], data.shape[2]]
+        data_shaped_triangle = np.broadcast_to(triangle,bcast_arg).transpose(1,0,2)
+        result = stats.linregress(data_shaped_triangle, data, axis=2)
+        self.shunt_bypass_ratio = result.slope
+        return result
+
+    def load_1d_pscs_sweep(self,data_location):
+        return self.load_detector_bias_sweep(data_location)
+        # By happy coincidence, this ends up doing exactly what I wanted already.
+
+    def reduce_1d_pscs_sweep(self,data,do_averaging=True):
+        # servoing on ssa
+        # Triangle on badcard
+        ssafb_loc=self.config["wiring"]["ssa_fb"].lower()
+        try:
+            ssafb_dac_volts = np.array(self.cryostat["crate"][f"dfb_{ssafb_loc}_voltages"])
+        except IndexError:
+            print("Check your config files to ensure that your wiring/ssa_fb value is A or B")
+            raise
+        ssafb_circuit = SeriesArrayCircuit(
+            m=self.cryostat["ssa_mratio"], 
+            r=np.array(self.cryostat["ssa_fb_series_resistance"]),
+            dac_volts=ssafb_dac_volts
+        )
+        pscs_circuit = RowSelectCircuit(
+            r=np.median(np.array(self.cryostat["fas_series_resistance"])), 
+            # we have to assume that PS current === CS current, which precludes
+            # having nice calibrations. If you want good calibration, you need to do the 2d sweep.
+            # I guess we could also do averages of PAIRS of PS and CS, but I don't know how much that would gain us.
+            # I don't think it would be worth the effort.
+            dac_volts = np.median(np.array(self.cryostat["crate"]["bad16_voltages"]))
+        )
+        # from here on out this is almost just copy/pasted from reduce_detector_bias_sweep
+        triangle_row = self.config["shared_test_params"]["row_for_triangle_echo"]
+        aligned_data = align_single_ramp(data,triangle_row)
+        if do_averaging:
+            averaged_data = triangle_dwell_time_averaging(aligned_data,triangle_row)
+        else:
+            averaged_data = aligned_data
+        shifted_data = (averaged_data.transpose(2,0,1) - averaged_data[:,:,0]).transpose(1,2,0)
+        scaled_data = ssafb_circuit.dac_to_i(shifted_data.transpose(1,2,0)).transpose(2,0,1)
+        scaled_triangle = pscs_circuit.dac_to_i(shifted_data[:,triangle_row].T).T
+        scaled_data[:,triangle_row] = scaled_triangle
+        return scaled_data, scaled_triangle
