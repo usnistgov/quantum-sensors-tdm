@@ -136,11 +136,6 @@ class SquidMuxQaAnalysis:
         # returned arrays have index [bias_step_number, column, row_sequence] 
         return(bias_arr, np.array(fb_avg), np.array(fb_min), np.array(fb_max))
 
-    def load_detector_bias_sweep(self,data_location):
-        """ This is just a single file. Assumes carl's format"""
-        pass
-
-
     def reduce_squid_1_bias_sweep(self, bias_arr, fb_avg, fb_min, fb_max):
         sq1b_series_r = np.array(self.cryostat["sq1_bias_series_resistance"])
         sq1b_dac_v = np.array(self.cryostat["sq1_bias_voltages"])
