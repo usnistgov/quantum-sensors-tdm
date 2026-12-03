@@ -148,6 +148,7 @@ def triangle_dwell_time_averaging(data,ramp_row):
     # mask is a [columns, len(steps), time] shaped boolean array
     # of whether that column/time is on that step
     counts = mask.sum(axis=2) 
+    # print(counts.max())
     # counts is a [columns, len(steps)] array of how many data points
     # were taken at that step value. At first I thought that they should
     # all have the same count, but the triangle generator spends half as much 

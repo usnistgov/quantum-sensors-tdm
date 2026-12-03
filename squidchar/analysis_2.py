@@ -350,7 +350,7 @@ class SquidMuxQaAnalysis:
         # todo: add statistics columns.
         return self.column_params_table
         
-    def make_row_params_table(self):
+    def make_row_parameters_table(self):
         column_names = np.array(self.config["wiring"]["columns"])
         # strap in, folks, we're going to be doing a lot of fancy indexing.
         icmax_arr = self.sq1_icmax*1e6
