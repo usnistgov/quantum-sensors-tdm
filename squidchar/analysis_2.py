@@ -109,10 +109,15 @@ class SquidMuxQaAnalysis:
             cs = None
         return (rs,cs)
         
-    def load_squid_1_bias_sweep(self, data_location):
+    def load_squid_1_bias_sweep(self, data_location,do_averaging=False):
         """
         Use this to load bias sweep files in "Carl's format" 
         This is the same for both the null sweep and the sq1b sweep.
+
+        Averaging is an option, but in this case it doesn't seem to be worth it.
+        In the line plots you only notice the difference if you look really closely,
+        and it shouldn't affect the linear fits at all. It's also surprisingly expensive? 
+        maybe 4x the time it takes to load the bias sweep (3 seconds off / 11 seconds on)
         """
         data = glob(str(Path(data_location)/"*"))
         files = sorted(data, key=natural_keys)
@@ -134,9 +139,15 @@ class SquidMuxQaAnalysis:
             # right now, all we need from the raw data is min/max/avg.
             # We can improve the stats later.
             # raw data has indices [column, row_sequence, time]
-            fb_max.append(np.max(raw_data,axis=2))
-            fb_min.append(np.min(raw_data,axis=2))
-            fb_avg.append(np.mean(raw_data,axis=2))
+            ramp_row = self.config["shared_test_params"]["row_for_triangle_echo"]
+            if do_averaging:
+                aligned_data = align_single_ramp(raw_data,ramp_row)
+                data = triangle_dwell_time_averaging(aligned_data, ramp_row)
+            else:
+                data = raw_data
+            fb_max.append(np.max(data,axis=2))
+            fb_min.append(np.min(data,axis=2))
+            fb_avg.append(np.mean(data,axis=2))
         # returned arrays have index [bias_step_number, column, row_sequence] 
         return(bias_arr, np.array(fb_avg), np.array(fb_min), np.array(fb_max))
 
