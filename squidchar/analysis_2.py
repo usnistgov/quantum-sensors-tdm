@@ -60,7 +60,11 @@ class SquidMuxQaAnalysis:
         with open(config_file) as yamlfile:
             self.config = yaml.load(yamlfile, Loader=yaml.FullLoader)
         cryostat_file = self.config["wiring"]["cryostat"]
-        with open(cryostat_file) as yamlfile:
+        # the path to the cryostat file will be relative to that of the
+        # config file
+        cfg_path = Path(config_file)
+        cryo_path = cfg_path.parent / cryostat_file
+        with open(cryo_path) as yamlfile:
             self.cryostat = yaml.load(yamlfile, Loader=yaml.FullLoader)["cryostat"]
         self.ncols = len(self.config["wiring"]["columns"])
         self.usedrows = np.array(self.config["wiring"]["rs_sequence"])>=0
