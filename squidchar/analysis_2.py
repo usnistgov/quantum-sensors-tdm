@@ -12,9 +12,12 @@ import numpy as np
 from dataclasses import dataclass
 import warnings
 from scipy import stats,signal
+import pandas as pd
+
 from .analysis_helpers import natural_keys, SquidBiasCircuit, SeriesArrayCircuit, compute_ics
 from .analysis_helpers import greedy_linear_fit, SquidFeedbackCircuit, InputCircuit, align_single_ramp
-from .analysis_helpers import triangle_dwell_time_averaging
+from .analysis_helpers import triangle_dwell_time_averaging, RowSelectCircuit
+
 class SquidMuxQaAnalysis:
     """
     This object tries to keep track of parameters about the system and devices that are being
@@ -377,7 +380,7 @@ class SquidMuxQaAnalysis:
 
 
 
-    def reduce_detector_bias_sweep(self, data):
+    def reduce_detector_bias_sweep(self, data,do_averaging=True):
         """
         I don't yet know whether this will end up being the same as the
         corresponding ramp for the input ramp test that is performed on 
@@ -407,6 +410,10 @@ class SquidMuxQaAnalysis:
         )
         triangle_row = self.config["shared_test_params"]["row_for_triangle_echo"]
         aligned_data=align_single_ramp(data, triangle_row)
+        if do_averaging:
+            averaged_data = triangle_dwell_time_averaging(aligned_data,triangle_row)
+        else:
+            averaged_data = aligned_data
         # now we know that aligned_data[:,:,0] has triangle=0
         # depending on the value of dwell there could be more.
         # or we could do it carl's way
@@ -414,7 +421,7 @@ class SquidMuxQaAnalysis:
         #zero_point = np.mean(aligned_data[:,:,zero_point_indices],axis=2)
         # that wins us like 0.8 dac units. As Hannes would say, if your experiment relies
         # on 0.8 dac units, you've designed your experiment wrong.
-        shifted_data = (aligned_data.transpose(2,0,1) - aligned_data[:,:,0]).transpose(1,2,0)
+        shifted_data = (averaged_data.transpose(2,0,1) - averaged_data[:,:,0]).transpose(1,2,0)
         #shifted_data = (aligned_data.transpose(2,0,1) - zero_point).transpose(1,2,0)
         scaled_data = sq1fb_circuit.dac_to_i(shifted_data.transpose(1,2,0)).transpose(2,0,1)
         # Keep pulling the trick where you transpose the data so that its last dimension matches the 
