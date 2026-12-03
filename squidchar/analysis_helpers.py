@@ -128,6 +128,35 @@ def align_single_ramp(data,ramp_row):
     min_idx = ramp[start_idx:].argmin() + start_idx
     return np.roll(data, -min_idx, axis=2)
 
+def triangle_dwell_time_averaging(data,ramp_row):
+    """
+    if you set your triangle dwell value to anything other than 0, multiple data
+    points will be collected at the same ramp value. When plotted, this tends to look
+    like several points on a vertical line at each x value.
+
+    Use this function to decimate it down to a single averaged point.
+
+    Be sure to align the data first with align_single_ramp 
+
+    NIST Rchat generated this with model Beam-1.0-501B-A23B-NVFP4 
+    and I tidied, tested and annotated it.
+    """
+    # time series data has indices column, row, time
+    ramps = data[:,ramp_row]
+    steps = np.unique(ramps[0]) 
+    mask = ramps[:,None,:] == steps[None,:,None] 
+    # mask is a [columns, len(steps), time] shaped boolean array
+    # of whether that column/time is on that step
+    counts = mask.sum(axis=2) 
+    # counts is a [columns, len(steps)] array of how many data points
+    # were taken at that step value. At first I thought that they should
+    # all have the same count, but the triangle generator spends half as much 
+    # time at the minimum and maximum points of the triangle
+    result = (data @ mask.transpose(0,2,1)) / counts[:,None] # This is the line that I truly wouldn't have been able to come up with
+    # it is equivalent to
+    # result = np.einsum("cst,cbt->csb", aligned_data, mask, optimize=True)/counts[:,None]
+    # but I never figured out einsums and I'm rusty on matrix multiplication.
+    return result 
 
 def greedy_linear_fit(
     x_data,
