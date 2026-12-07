@@ -112,9 +112,15 @@ class IVCurveColumnData(DataIO):
         self.iv_circuit = None   
         self.allowed_keys = list(vars(IVCircuit(1,1,1)).keys()) 
 
-    def plot(self):
+    def plot(self,idx=None):
         #plt.figure()
-        plt.plot(self.dac_values, self.fb_values)
+        if idx is None:
+            plt.plot(self.dac_values, self.fb_values) 
+        elif type(idx) is int:
+            plt.plot(self.dac_values, self.fb_values_array()[:,idx])
+        elif type(idx) is list:
+            for id in idx:
+                plt.plot(self.dac_values, self.fb_values_array()[:,id])
         plt.xlabel("dac values (arb)")
         plt.ylabel("fb values (arb)")
         plt.title(f"bay {self.bayname}, db_card {self.db_cardname}, nominal_temp_mk {self.nominal_temp_k*1000}")
@@ -219,9 +225,12 @@ class IVTempSweepData(DataIO):
     set_temps_k: List[float]
     data: List[IVCurveColumnData]
 
-    def plot_row(self, row, zero="dac high"):
-        plt.figure()
-        for curve in self.data:
+    def plot_row(self, row, zero="dac high", measurement_indices=None,nolegend=False):
+        #plt.figure()
+        if measurement_indices is None:
+            measurement_indices = range(len(self.data))
+        for ii in measurement_indices:
+            curve = self.data[ii]
             if zero == "origin":
                 x, y = curve.xy_arrays_zero_subtracted_at_origin()
             elif zero == "fit normal":
@@ -234,7 +243,7 @@ class IVTempSweepData(DataIO):
         plt.xlabel("dac value (arb)")
         plt.ylabel("feedback (arb)")
         plt.title(f"row={row} bayname {curve.bayname}, db_card {curve.db_cardname}, zero={zero}")
-        plt.legend()
+        if not nolegend: plt.legend()
 
     def get_dac_at_rfrac(self, rows, rn_frac_list=[0.3,0.5,0.7],normal_above_x=None,superconducting_below_x=0,plot=False):
         ''' returns List of List of List, i.e. dac_list[temp_index][row_index][rfrac_index] '''
@@ -324,10 +333,15 @@ class IVColdloadSweepData(DataIO): #set_cl_temps_k, pre_cl_temps_k, post_cl_temp
     data: List[IVTempSweepData]
     extra_info: dict
 
-    def plot_row(self, row, zero=None):
+    def plot_row_idx(self, row_idx, zero="dac high", measurement_indices=None):
         #n=len(set_cl_temps_k)
         #plt.figure()
-        for ii, tempSweep in enumerate(self.data): # loop over IVTempSweepData instances (ie coldload temperature settings)
+        if measurement_indices is None:
+            measurement_indices = range(len(self.data))
+        for ii in measurement_indices:
+            curve = self.data[ii]
+        for ii in measurement_indices:
+            tempSweep =self.data[ii] 
             for jj, set_temp_k in enumerate(tempSweep.set_temps_k): # loop over bath temperatures
                 data = tempSweep.data[jj]
                 x = data.dac_values
@@ -335,10 +349,10 @@ class IVColdloadSweepData(DataIO): #set_cl_temps_k, pre_cl_temps_k, post_cl_temp
                     y=data.fb_values_array()
                 elif zero == "dac high":
                     x, y = data.xy_arrays_zero_subtracted_at_dac_high()
-                plt.plot(x,y[:,row],label='T_cl = %.1fK; T_b = %.1f'%(self.set_cl_temps_k[ii],data.nominal_temp_k))
+                plt.plot(x,y[:,row_idx],label='T_cl = %.1fK; T_b = %.1f'%(self.set_cl_temps_k[ii],data.nominal_temp_k))
         plt.xlabel("dac value (arb)")
         plt.ylabel("feedback (arb)")
-        plt.title(f"row={row} bayname {data.bayname}, db_card {data.db_cardname}")
+        plt.title(f"row index={row_idx} bayname {data.bayname}, db_card {data.db_cardname}")
         plt.legend()
 
 @dataclass_json
@@ -427,6 +441,7 @@ class PolCalSteppedSweepData(DataIO):
         ax[2].set_ylabel('Amplitude (DAC)')
         ax[2].set_xlabel('Angle (deg)')
         ax[1].legend()
+        plt.tight_layout()
         return fig,ax
 
     def fit_row_index(self,row_index,plot=True,fig=None,ax=None,debias=None,normalize=True,exclude_angles=None):
@@ -437,6 +452,7 @@ class PolCalSteppedSweepData(DataIO):
         # remove noise bias if debias numeric value provided
         if debias is None:
             data = np.sqrt(np.array(self.iq_v_angle)[:,row_index,0]**2+np.array(self.iq_v_angle)[:,row_index,1]**2)
+            #data = np.array(self.iq_v_angle)[:,row_index,1]
         else: 
             data = np.sqrt(np.array(self.iq_v_angle)[:,row_index,0]**2+np.array(self.iq_v_angle)[:,row_index,1]**2)-debias
         
@@ -471,6 +487,8 @@ class PolCalSteppedSweepData(DataIO):
             
             ax[0].grid('on')
             ax[1].grid('on')
+
+            plt.tight_layout()
 
             fig2,ax2 = plt.subplots(1,1)
             ax2.hist(data-fit)
