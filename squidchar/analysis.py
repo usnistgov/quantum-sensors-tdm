@@ -7,102 +7,12 @@ plt.rcParams['figure.constrained_layout.use']=True
 from scipy.signal import decimate
 from glob import glob
 import re
+import warnings
 
 # Note: most arrays have indices [bias, fb/err, column, row, time]
-
-@dataclass
-class DacCircuit:
-    r: float = 1 # plain r is always the resistance in series with the voltage source
-    dac_bits: int = 14
-    dac_volts: float = 1
-
-    def dac_to_v(self, dac):
-        return dac * self.dac_volts / (2**self.dac_bits - 1)
-
-    def dac_to_i(self, dac):
-        return self.dac_to_v(dac) / self.r
-
-@dataclass
-class SeriesArrayCircuit(DacCircuit):
-    # A single series array circuit
-    m: float = 2.35
-    r: float = 5100
-
-    def ssa_fb_to_sq1_i(self, ssa_fb):
-        # This is CRATE feedback.
-        # Also theoretically the value you get back will have
-        # an arbitrary offset.
-        return self.dac_to_i(ssa_fb) / self.m
-
-@dataclass
-class SquidBiasCircuit(DacCircuit):
-    r: float = 5100 
-    shunt_r: float = 1
-    series_r: float = 0.5
-    dac_bits: int = 16
-    dac_volts: float = 2.5
-
-    def sq1b_to_i_closed(self, sq1_bias):
-        # sq1 is biased via tower
-        # when all switches are closed, we can assume all the
-        # current goes through the switches.
-        return self.dac_to_i(sq1_bias)
+from .analysis_helpers import natural_keys, SeriesArrayCircuit, SquidBiasCircuit, InputCircuit, align_ramp
 
 
-@dataclass
-class SquidFeedbackCircuit(DacCircuit):
-    r: float = 2000
-
-@dataclass
-class RowSelectCircuit(DacCircuit):
-    r: float = 1000
-
-@dataclass
-class InputCircuit(DacCircuit):
-    r: float = 10000 
-
-
-def align_ramp(data, ramp_row=-1):
-    """
-    Measurements of time series for different bias values will have different
-    phases with respect to thie triangle signal. This routine reads the triangle
-    and syncs all the data.
-    We assume data is an array indexed by [bias, fb/err, column, row, time]
-    :param ramp_row: optionally specify which row the triangle signal was echoed to during data collection.
-        If this parameter is not specified we assume it's on the last row. 
-    """
-    for i in range(data.shape[0]):
-        data_run = data[i,0] # simplify no. of indices by extracting the only one 
-        # we are looking at right now: feedback of whichever bias run are we on
-        ramp = data_run[0,ramp_row] # all column ramps should be same, look only at 0
-        ramp_min = np.min(ramp) # probably 0 but better to be general
-        start_idx = 0
-        if ramp[0] == ramp_min and ramp[-1] == ramp_min:
-            # this is the edge case.
-            # If that conditional is true, np.argmin will return 0 though the beginning
-            # of the ramp is actually near the end of the array.
-            # So we flag the rest of the data points near the beginning of the array
-            # that are equal to the min value
-            while ramp[start_idx] == ramp_min:
-                start_idx+= 1 # there's certainly a better way to do this but it's not worth it
-                # this while loop will run one in 8192 times under normal conditions
-                # and will only take one step.
-        min_idx = ramp[start_idx:].argmin() + start_idx
-        data[i] = np.roll(data[i], -min_idx, axis=3)
-    return data
-
-
-def atoi(text):
-    return int(text) if text.isdigit() else text
-
-def natural_keys(text):
-    '''
-    alist.sort(key=natural_keys) sorts in human order, i.e., 1,2,3,10,11,20 instead of 1,10,11,2,20,3
-    http://nedbatchelder.com/blog/200712/human_sorting.html
-    (See Toothy's implementation in the comments)
-    https://stackoverflow.com/questions/5967500/how-to-correctly-sort-a-string-with-a-number-inside
-    '''
-    return [ atoi(c) for c in re.split(r'(\d+)', text) ]
 
 def load_big_ramp(file_pattern):
     """

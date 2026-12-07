@@ -1,10 +1,9 @@
 #-*- coding: utf-8 -*-
+import os
 import sys
 import optparse
-import struct
-import time
 
-from PyQt5 import QtGui, QtCore, QtWidgets
+from PyQt5 import QtGui, QtCore, QtWidgets, uic
 from PyQt5.QtGui import *
 from PyQt5.QtWidgets import *
 
@@ -13,14 +12,21 @@ from . import dfbrap
 from . import dprcal
 from cringe.shared import terminal_colors as tc
 from cringe.shared import log
+from cringe.shared.rack_transport import write_wreg
+
 
 class dfbcard(QWidget):
 
-    def __init__(self, parent=None, addr=None, slot=None, seqln=None, lsync=32):
+    def __init__(self,
+                 parent=None,
+                 addr=None,
+                 slot=None,
+                 seqln=None,
+                 lsync=32):
 
         super(dfbcard, self).__init__()
 
-        self.serialport = named_serial.Serial(port='rack', shared = True)
+        self.serialport = named_serial.Serial(port='rack', shared=True)
 
         self.states = 64
 
@@ -29,8 +35,7 @@ class dfbcard(QWidget):
         self.slot = slot
         self.seqln = seqln
         self.lsync = lsync
-# 		self.frame = self.lsync * self.seqln
-
+        #       self.frame = self.lsync * self.seqln
         '''global booleans'''
 
         self.LED = False
@@ -39,7 +44,6 @@ class dfbcard(QWidget):
 
         self.PS = False
         self.GR = True
-
         '''global variables'''
 
         self.XPT = 0
@@ -47,7 +51,6 @@ class dfbcard(QWidget):
         self.prop_delay = 0
         self.card_delay = 0
         self.SETT = 12
-
         '''ARL default parameters'''
 
         self.ARLsense = 10
@@ -55,7 +58,6 @@ class dfbcard(QWidget):
         self.RLDneg = 2
 
         self.frame_period = self.lsync * self.seqln * 0.008
-
         '''triangle default parameters'''
 
         self.dwell_val = 0
@@ -65,132 +67,93 @@ class dfbcard(QWidget):
         self.step_val = 8
         self.stepDACunits = float(256)
         self.tri_idx = 0
-
         '''card global default variables'''
 
         self.mode = 1
         self.wreg6 = 201761284
         self.wreg7 = 235668492
 
-
         self.chn_vectors = []
-# 		self.enb = [0,0,0,0,0,0,0]
-# 		self.cal_coeffs = [0,0,0,0,0,0,0]
-# 		self.appTrim =[0,0,0,0,0,0,0]
+        #       self.enb = [0,0,0,0,0,0,0]
+        #       self.cal_coeffs = [0,0,0,0,0,0,0]
+        #       self.appTrim =[0,0,0,0,0,0,0]
 
-        self.setWindowTitle("DFBx2: %d/%d"%(slot, addr))	# Phase Offset Widget
-        self.setGeometry(30,30,1300,1000)
-        self.setContentsMargins(0,0,0,0)
+        self.setWindowTitle("DFBx2: %d/%d" %
+                            (slot, addr))  # Phase Offset Widget
+        self.setGeometry(30, 30, 1300, 1000)
+        self.setContentsMargins(0, 0, 0, 0)
 
         self.layout_widget = QWidget(self)
         self.layout = QGridLayout(self)
 
-        log.debug(tc.INIT + "building DFBx2 card: slot", self.slot, "/ address", self.address, tc.ENDC)
-        
+        log.debug(tc.INIT + "building DFBx2 card: slot", self.slot,
+                  "/ address", self.address, tc.ENDC)
 
-        '''
-        build widget for CARD GLOBAL VARIABLE control
-        '''
-        self.card_glb_widget = QGroupBox(self)
-        self.card_glb_widget.setTitle("CARD GLOBAL VARIABLES")
-        self.card_glb_layout = QGridLayout(self.card_glb_widget)
-        self.card_glb_layout.setContentsMargins(5,5,10,5)
-        self.card_glb_layout.setSpacing(5)
+        # this is a workaround to keep the layout the same
+        # under the constraint that the top level of the UI
+        # file gets loaded into the .layout member variable
+        # To avoid breaking things, .layout should stay a QGridLayout
+        # But as I understand it, a .ui file can't have a QGridLayout as its top level item
+        _glb = QWidget(self)
+        uic.loadUi(
+            os.path.join(os.path.dirname(__file__), '../shared/card_global.ui'), _glb)
+        self.card_glb_widget = _glb.card_glb_widget
+        self.class_interface_widget = _glb.class_interface_widget
+        self.LED_button = _glb.LED_button
+        self.status_button = _glb.status_button
+        self.card_glb_send = _glb.card_glb_send
+        self.slot_indicator = _glb.slot_indicator
+        self.addr_indicator = _glb.addr_indicator
 
-        self.LED_button = QToolButton(self, text = 'ON')
-        self.LED_button.setFixedHeight(25)
-        self.LED_button.setCheckable(1)
-        self.LED_button.setChecked(self.LED)
         self.LED_button.setStyleSheet("background-color: #" + tc.green + ";")
-        self.card_glb_layout.addWidget(self.LED_button,0,0,1,1)
         self.LED_button.toggled.connect(self.LED_changed)
-        self.LED_button.setEnabled(1)
-
-        self.led_lbl = QLabel("LED control")
-        self.card_glb_layout.addWidget(self.led_lbl,0,1,1,1,QtCore.Qt.AlignLeft)
-
-        self.status_button = QToolButton(self, text = 'ST')
-        self.status_button.setFixedHeight(25)
-        self.status_button.setCheckable(1)
-        self.status_button.setChecked(self.ST)
         self.status_button.setStyleSheet("background-color: #" + tc.red + ";")
-        self.card_glb_layout.addWidget(self.status_button,0,2,1,1)
         self.status_button.toggled.connect(self.status_changed)
-
-        self.status_lbl = QLabel("status bit")
-        self.card_glb_layout.addWidget(self.status_lbl,0,3,1,1,QtCore.Qt.AlignLeft)
-
-        self.card_glb_send = QPushButton(self, text = "send CARD globals")
-        self.card_glb_send.setFixedHeight(25)
-        self.card_glb_send.setFixedWidth(200)
-        self.card_glb_layout.addWidget(self.card_glb_send,0,4,1,1,QtCore.Qt.AlignRight)
         self.card_glb_send.clicked.connect(self.send_card_globals)
-
-        self.layout.addWidget(self.card_glb_widget,4,0,1,1)
-
-        '''
-        build widget for CARD INTERFACE PARAMETERS header
-        '''
-        self.class_interface_widget = QGroupBox(self)
-        self.class_interface_widget.setFixedWidth(1080)
-        self.class_interface_widget.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.class_interface_widget.setTitle("CARD INTERFACE PARAMETERS")
-
-        self.controls_layout = QGridLayout(self.class_interface_widget)
-        self.controls_layout.setContentsMargins(5,5,5,5)
-        self.controls_layout.setSpacing(5)
-
-        self.addr_indicator = QLineEdit()
-        self.addr_indicator.setReadOnly(True)
+        self.slot_indicator.setText('%2d' % slot)
         self.addr_indicator.setText(str(addr))
-        self.addr_indicator.setAlignment(QtCore.Qt.AlignRight)
-        self.addr_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.controls_layout.addWidget(self.addr_indicator,0,2,1,1,QtCore.Qt.AlignRight)
 
-        self.addr_label = QLabel("card address")
-        self.controls_layout.addWidget(self.addr_label,0,3,1,1,QtCore.Qt.AlignLeft)
-
-        self.slot_indicator = QLineEdit()
-        self.slot_indicator.setReadOnly(True)
-# 		self.addr_indicator.setFixedWidth(40)
-        self.slot_indicator.setText('%2d'%slot)
-        self.slot_indicator.setAlignment(QtCore.Qt.AlignRight)
-        self.slot_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.controls_layout.addWidget(self.slot_indicator,0,0,1,1,QtCore.Qt.AlignRight)
-
-        self.slot_label = QLabel("card slot")
-        self.controls_layout.addWidget(self.slot_label,0,1,1,1,QtCore.Qt.AlignLeft)
-
-        self.layout.addWidget(self.class_interface_widget,4,1,1,1,QtCore.Qt.AlignRight)
-
+        self.layout.addWidget(self.card_glb_widget, 4, 0, 1, 1)
+        self.layout.addWidget(self.class_interface_widget, 4, 1, 1, 1,
+                              QtCore.Qt.AlignRight)
         '''
         create TAB widget for embedding BAD16 functional widgets
         '''
         self.dfbx2_widget = QTabWidget(self)
 
-        self.dfbx2_widget1 = dfbrap.dfbrap(parent=self, addr=addr, slot=slot, column=1, seqln=seqln, lsync=lsync)
+        self.dfbx2_widget1 = dfbrap.dfbrap(parent=self,
+                                           addr=addr,
+                                           slot=slot,
+                                           column=1,
+                                           seqln=seqln,
+                                           lsync=lsync)
         self.dfbx2_widget.addTab(self.dfbx2_widget1, " CH1 ")
 
-        self.dfbx2_widget2 = dfbrap.dfbrap(parent=self, addr=addr, slot=slot, column=2, seqln=seqln, lsync=lsync)
+        self.dfbx2_widget2 = dfbrap.dfbrap(parent=self,
+                                           addr=addr,
+                                           slot=slot,
+                                           column=2,
+                                           seqln=seqln,
+                                           lsync=lsync)
         self.dfbx2_widget.addTab(self.dfbx2_widget2, " CH2 ")
 
         self.dfbx2_widget3 = dprcal.dprcal(ctype="DFBx2", addr=addr, slot=slot)
         self.dfbx2_widget.addTab(self.dfbx2_widget3, " phase ")
 
-        self.layout.addWidget(self.dfbx2_widget,5,0,1,2)
-
+        self.layout.addWidget(self.dfbx2_widget, 5, 0, 1, 2)
         '''
         resize widgets for relative, platform dependent variability
         '''
         rm = 45
-# 		self.file_mgmt_widget.setFixedWidth(self.dfbx2_widget1.width()+rm)
-# 		self.sys_glob_hdr_widget.setFixedWidth(self.dfbx2_widget1.width()+rm)
-# 		self.class_glob_hdr_widget.setFixedWidth(self.dfbx2_widget1.width()+rm)
-# 		self.arl_widget.setFixedWidth(self.dfbx2_widget1.width()/2+10)
-# 		self.tri_wvfm_widget.setFixedWidth(self.dfbx2_widget1.width()/2+10)
-        self.card_glb_widget.setFixedWidth(int(self.dfbx2_widget1.width()/2+10))
-        self.class_interface_widget.setFixedWidth(int(self.dfbx2_widget1.width()/2+10))
-
+        #       self.file_mgmt_widget.setFixedWidth(self.dfbx2_widget1.width()+rm)
+        #       self.sys_glob_hdr_widget.setFixedWidth(self.dfbx2_widget1.width()+rm)
+        #       self.class_glob_hdr_widget.setFixedWidth(self.dfbx2_widget1.width()+rm)
+        #       self.arl_widget.setFixedWidth(self.dfbx2_widget1.width()/2+10)
+        #       self.tri_wvfm_widget.setFixedWidth(self.dfbx2_widget1.width()/2+10)
+        self.card_glb_widget.setFixedWidth(
+            int(self.dfbx2_widget1.width() / 2 + 10))
+        self.class_interface_widget.setFixedWidth(
+            int(self.dfbx2_widget1.width() / 2 + 10))
         '''
         initialization
         '''
@@ -205,10 +168,10 @@ class dfbcard(QWidget):
     def seqln_changed(self, seqln):
         log.debug(tc.FCTCALL + "send SEQLN to DFBx2 card:", tc.ENDC)
         self.seqln = seqln
-# 		self.wreg7 = ((self.wreg7 & 0xfffc0ff) | (self.seqln << 8))
+        #       self.wreg7 = ((self.wreg7 & 0xfffc0ff) | (self.seqln << 8))
         self.send_dfb_wreg7()
-# 		if self.tri_idx == 1:
-# 			self.period_changed()
+        #       if self.tri_idx == 1:
+        #           self.period_changed()
         for idx in range(self.states):
             if idx < self.seqln:
                 self.dfbx2_widget1.state_vectors[idx].setEnabled(1)
@@ -216,85 +179,89 @@ class dfbcard(QWidget):
             else:
                 self.dfbx2_widget1.state_vectors[idx].setEnabled(0)
                 self.dfbx2_widget2.state_vectors[idx].setEnabled(0)
-        
 
     def LED_changed(self):
-        log.debug(tc.FCTCALL + "send LED boolean (True = OFF) to DFBx2 card:" + tc.ENDC)
+        log.debug(tc.FCTCALL + "send LED boolean (True = OFF) to DFBx2 card:" +
+                  tc.ENDC)
         self.LED = self.LED_button.isChecked()
-        if self.LED ==1:
+        if self.LED == 1:
             self.LED_button.setStyleSheet("background-color: #" + tc.red + ";")
             self.LED_button.setText('OFF')
         else:
-            self.LED_button.setStyleSheet("background-color: #" + tc.green + ";")
+            self.LED_button.setStyleSheet("background-color: #" + tc.green +
+                                          ";")
             self.LED_button.setText('ON')
-#		 if self.unlocked == 1:
+#        if self.unlocked == 1:
         self.send_dfb_wreg7()
-        
 
     def status_changed(self):
         log.debug(tc.FCTCALL + "send ST boolean to DFBx2 card:" + tc.ENDC)
         self.ST = self.status_button.isChecked()
-        if self.ST ==1:
-            self.status_button.setStyleSheet("background-color: #" + tc.green + ";")
+        if self.ST == 1:
+            self.status_button.setStyleSheet("background-color: #" + tc.green +
+                                             ";")
         else:
-            self.status_button.setStyleSheet("background-color: #" + tc.red + ";")
+            self.status_button.setStyleSheet("background-color: #" + tc.red +
+                                             ";")
         self.send_dfb_wreg7()
         self.dfbx2_widget3.enbDiagnostic(self.ST)
-        
 
     def send_triangle(self, wreg4):
-        log.debug(tc.FCTCALL + "send triangle parameters to DFB CH1 on DFBx2 card:", tc.ENDC)
+        log.debug(
+            tc.FCTCALL + "send triangle parameters to DFB CH1 on DFBx2 card:",
+            tc.ENDC)
         log.debug("DFB:WREG0: page register: CH 1")
         self.sendReg(1 << 6)
         self.dfbx2_widget1.send_wreg4(wreg4)
-        
-        log.debug(tc.FCTCALL + "send triangle parameters to DFB CH2 on DFBx2 card:", tc.ENDC)
+
+        log.debug(
+            tc.FCTCALL + "send triangle parameters to DFB CH2 on DFBx2 card:",
+            tc.ENDC)
         log.debug("DFB:WREG0: page register: CH 2")
         self.sendReg(2 << 6)
         self.dfbx2_widget2.send_wreg4(wreg4)
-        
 
-###	child called methods
-
-# 	def broadcast_channel(self, state):
-# 		print "BROADCAST CHANNEL:", state
+# child called methods
 
     def send_class_globals(self, wreg6, wreg7):
         log.debug(tc.FCTCALL + "send class globals to DFBx2 card:", tc.ENDC)
         self.wreg6 = wreg6
         self.wreg7 = wreg7
         self.send_global_regs()
-        
 
     def send_card_globals(self):
         log.debug(tc.FCTCALL + "send card globals to DFBx2 card:", tc.ENDC)
         self.send_dfbx2_wreg6()
         self.send_dfb_wreg7()
-        
 
     def send_global_regs(self):
         cmd_reg = bin(self.wreg6)[5:].zfill(25)
         PS = cmd_reg[0]
         XPT = int(cmd_reg[1:4], base=2)
         NSAMP = int(cmd_reg[17:], base=2)
-        log.debug("DFB:WREG6: global parameters: PS, DFBx2_XPT, NSAMP:", PS, XPT, NSAMP)
+        log.debug("DFB:WREG6: global parameters: PS, DFBx2_XPT, NSAMP:", PS,
+                  XPT, NSAMP)
         self.sendReg(self.wreg6)
         cmd_reg = bin(self.wreg7)[5:].zfill(25)
         PD = int(cmd_reg[3:7], base=2)
         CD = int(cmd_reg[7:11], base=2)
         SL = int(cmd_reg[11:17], base=2)
         SE = int(cmd_reg[17:], base=2)
-        log.debug("DFB:WREG7: global parameters: LED, ST, Prop Delay, Card Delay, sequence length, SETT:", self.LED, self.ST, PD, CD, SL, SE)
-        self.sendReg((self.wreg7 & 0xF3FFFFF) | (self.LED << 23) | (self.ST << 22))
-        
+        log.debug(
+            "DFB:WREG7: global parameters: LED, ST, Prop Delay, Card Delay, sequence length, SETT:",
+            self.LED, self.ST, PD, CD, SL, SE)
+        self.sendReg((self.wreg7 & 0xF3FFFFF) | (self.LED << 23)
+                     | (self.ST << 22))
 
     def send_dfbx2_wreg6(self):
         if self.parent != None:
             self.parent.send_dfbx2_wreg6(self.address)
         else:
-            log.debug("DFB:WREG6: global parameters: PS, DFBx2_XPT, NSAMP:", self.PS, self.dfbx2_XPT, self.NSAMP)
-            
-            self.wreg6 = (6 << 25) | (self.PS << 24) | (self.dfbx2_XPT << 21) | self.NSAMP
+            log.debug("DFB:WREG6: global parameters: PS, DFBx2_XPT, NSAMP:",
+                      self.PS, self.dfbx2_XPT, self.NSAMP)
+
+            self.wreg6 = (6 << 25) | (self.PS << 24) | (
+                self.dfbx2_XPT << 21) | self.NSAMP
             self.sendReg(self.wreg6)
 
     def send_dfb_wreg7(self):
@@ -306,24 +273,18 @@ class dfbcard(QWidget):
             self.wreg7 = (7 << 25) | (self.LED << 23) | (self.ST << 22) | (self.prop_delay << 18) \
                 | (self.dfb_delay << 14) | (self.seqln << 8) | self.SETT
             self.sendReg(self.wreg7)
-            
-
-# 	def send_wreg7(self):
-# 		print "WREG7: global parameters: LED, ST, delays, sequence length, SETT"
-# 		self.sendReg(self.wreg7 | (self.LED << 23) | (self.ST << 22))
 
     def send_GPI4(self):
         log.debug("DFB:GPI4: test mode select")
         wreg = 4 << 17
         wregval = wreg | self.TP
         self.sendReg(wregval)
-        
 
     def send_GPI5(self):
         log.debug("DFB:GPI5: test pattern hi-bytes [31..16]")
         if self.TP == 1:
             hibytes = 0x5555
-        if self.TP ==2:
+        if self.TP == 2:
             hibytes = 0xaaaa
         if self.TP == 3:
             hibytes = 0x3333
@@ -342,13 +303,12 @@ class dfbcard(QWidget):
         wreg = 5 << 17
         wregval = wreg | hibytes
         self.sendReg(wregval)
-        
 
     def send_GPI6(self):
         log.debug("DFB:GPI6: test pattern lo-bytes [15..0]")
         if self.TP == 1:
             lobytes = 0x5555
-        if self.TP ==2:
+        if self.TP == 2:
             lobytes = 0xaaaa
         if self.TP == 3:
             lobytes = 0x3333
@@ -367,22 +327,15 @@ class dfbcard(QWidget):
         wreg = 6 << 17
         wregval = wreg | lobytes
         self.sendReg(wregval)
-        
 
     def sendReg(self, wregval):
-        log.debug(tc.COMMAND + "send to address", self.address, ":", tc.BOLD, wregval, tc.ENDC)
-        b0 = (wregval & 0x7f ) << 1			# 1st 7 bits shifted up 1
-        b1 = ((wregval >> 7) & 0x7f) <<  1	 # 2nd 7 bits shifted up 1
-        b2 = ((wregval >> 14) & 0x7f) << 1	 # 3rd 7 bits shifted up 1
-        b3 = ((wregval >> 21) & 0x7f) << 1	 # 4th 7 bits shifted up 1
-        b4 = (self.address << 1) + 1		   # Address shifted up 1 bit with address bit set
-        msg = struct.pack('BBBBB', b0, b1, b2, b3, b4)
-        self.serialport.write(msg)
-        time.sleep(0.001)
+        write_wreg(self.serialport, wregval, self.address)
 
     def packCARDglobals(self):
-        self.CARDglobals = {	'LED'	:	self.LED_button.isChecked(),
-                                'ST'	:	self.status_button.isChecked()}
+        self.CARDglobals = {
+            'LED': self.LED_button.isChecked(),
+            'ST': self.status_button.isChecked()
+        }
 
     def unpackCARDglobals(self, CARDglobals):
         self.LED_button.setChecked(CARDglobals['LED'])
@@ -397,15 +350,16 @@ class dfbcard(QWidget):
         self.dfbx2_widget2.packMasterVector()
         self.dfbx2_widget2.packStates()
         self.dfbx2_widget3.packCal()
-        self.classParameters = {	'CARDglobals'		:	self.CARDglobals,
-                                    'CHglobals1'		:	self.dfbx2_widget1.CHglobals,
-                                    'CHglobals2'		:	self.dfbx2_widget2.CHglobals,
-                                    'dfbMasterVector1'	:	self.dfbx2_widget1.MasterState,
-                                    'dfbMasterVector2'	:	self.dfbx2_widget2.MasterState,
-                                    'dfbAllStates1'		:	self.dfbx2_widget1.allStates,
-                                    'dfbAllStates2'		:	self.dfbx2_widget2.allStates,
-                                    'CARDphase'			:	self.dfbx2_widget3.CalCoeffs,
-                                }
+        self.classParameters = {
+            'CARDglobals': self.CARDglobals,
+            'CHglobals1': self.dfbx2_widget1.CHglobals,
+            'CHglobals2': self.dfbx2_widget2.CHglobals,
+            'dfbMasterVector1': self.dfbx2_widget1.MasterState,
+            'dfbMasterVector2': self.dfbx2_widget2.MasterState,
+            'dfbAllStates1': self.dfbx2_widget1.allStates,
+            'dfbAllStates2': self.dfbx2_widget2.allStates,
+            'CARDphase': self.dfbx2_widget3.CalCoeffs,
+        }
 
     def unpackClass(self, classParameters):
         CARDglobals = classParameters['CARDglobals']
@@ -424,38 +378,3 @@ class dfbcard(QWidget):
         self.dfbx2_widget2.unpackStates(dfbAllStates2)
         CARDphase = classParameters['CARDphase']
         self.dfbx2_widget3.unpackCal(CARDphase)
-
-
-def main():
-
-    app = QApplication(sys.argv)
-    app.setStyle("plastique")
-    app.setStyleSheet("""	QPushbutton{font: 10px; padding: 6px}
-                            QToolButton{font: 10px; padding: 6px}
-                            QLineEdit {background-color: #FFFFCC;}""")
-    win = dfbcard(addr=addr, slot=slot, seqln=seqln)
-    win.show()
-    sys.exit(app.exec_())
-
-
-if __name__ == '__main__':
-    p = optparse.OptionParser()
-# 	p.add_option('-C','--card_type', action='store', dest='ctype', type='str',
-# 				 help='Type of card to calibrate (default=DFBx2).')
-    p.add_option('-A','--card_address', action='store', dest='addr', type='int',
-                 help='Hardware address of card (default=32).')
-    p.add_option('-S','--slot', action='store', dest='slot', type='int',
-                 help='Host slot in crate (default=9)')
-    p.add_option('-L','--length', action='store', dest='seqln', type='int',
-                 help='Number of states in sequence (default=4')
-# 	p.set_defaults(ctype="DFBx2")
-    p.set_defaults(addr=3)
-    p.set_defaults(slot=3)
-    p.set_defaults(seqln=4)
-    opt, args = p.parse_args()
-# 	ctype = opt.ctype
-    addr = opt.addr
-    slot = opt.slot
-    seqln = opt.seqln
-    main()
-

@@ -281,7 +281,7 @@ class ADR_Gui(PyQt5.QtWidgets.QMainWindow):
         _, r = self.tempControl.a.temperature_controller.getRamp()
         self.pidr = [p, i, d, r] 
         self.tempControl.rampRate = r
-
+        self.temp_based_hsw_activation = None
         self.advanced_reject() # sets values of pid dialog to values we just got from the controller
 
         # these are to turn on and off the crate and tower during and after mags
@@ -336,6 +336,10 @@ class ADR_Gui(PyQt5.QtWidgets.QMainWindow):
         self.control_socket.resolve_message(success, extra_info)
 
     def rpc_get_temp_k(self):
+        self.pollTempControl() # this makes it a tiny bit slower but
+        # at least we don't return the same value multiple times to 
+        # scripts that want the finest temperature resolution
+        # like tcTickleAcquire
         return True, self.lastTemp_K
 
     def rpc_get_ramp_rate_kpm(self):
@@ -373,29 +377,28 @@ class ADR_Gui(PyQt5.QtWidgets.QMainWindow):
             return False, achieved_setpoint_mk*1e-3
 
     def rpc_set_ramp_rate_kpm(self, requested_ramp_rate_kpm):
-        '''
-        This is purely a test for now
-        '''
-        assert self.isControlState()
+        req_ramp_float = float(requested_ramp_rate_kpm)
+        # The temperature controller sends a string to the lakeshore anyway
+        self.tempControl.a.temperature_controller.setRamp(ramprate=requested_ramp_rate_kpm)
         
-        #self.tempControl.rampRate = requested_ramp_rate_kpm # easy but dumb way, doesn't work but gives no errors
+        self.advanced_settings_window.spinbox_ramp.setValue(req_ramp_float)
+        self.pidr[3] = req_ramp_float
+        assert self.isControlState()
 
-        # lo, hi = self.setRampRateKPMEdit.allowed_range
-        # if requested_ramp_rate_kpm > hi:
-        #     return False, f"requested ramp rate > than max, max = {hi}"
-        # if requested_ramp_rate_kpm < lo:
-        #     return False, f"requested ramp rate < than min, min = {lo}"
-        # self.setRampRateKPMEdit.setText(str(requested_ramp_rate_kpm))
-        # self.enforceAllowedRange(self.setRampRateKPMEdit)
-        # achieved_ramp_rate_kpm = self.setRampRateKPMEdit.value
-        # if achieved_ramp_rate_kpm == requested_setpoint_mk:
-        #     return True, achieved_ramp_rate_kpm
-        # else:
-        #     return False, achieved_ramp_rate_kpm        
         return True, requested_ramp_rate_kpm  
 
     def rpc_echo(self, x):
         return True, x
+    
+    def rpc_emergency(self):
+        """In the event of power failure, the UPS can maintain the system running
+        for ~ 15 minutes, but the pulse tube might already be off. We need to prepare for
+        imminent power failure by ensuring the heat switch is closed and draining current
+        from the magnet in a timely manner (probably around 10 minutes).
+        """
+        self.printStatus("POWER FAILURE, NYI!!!")
+
+        return True
 
     def enforceAllowedRange(self, line_edit):
         try:
@@ -515,7 +518,8 @@ class ADR_Gui(PyQt5.QtWidgets.QMainWindow):
     def prepForMagup(self):
         print("prepping for magup")
         # self.powerOffCrateTower() # now done on SIG_startgoingToMagUp
-        self.ensureHeatSwitchIsClosed()
+        if self.temp_based_hsw_activation is None:
+            self.ensureHeatSwitchIsClosed()
         self.tempControl.setupRamp()
 
     def updatePlots(self):
@@ -592,12 +596,28 @@ class ADR_Gui(PyQt5.QtWidgets.QMainWindow):
     def magUpStateTick(self):
         i_new, done = adrMagTick(self.lastHOut, i_target=self.maxHeatOutEdit.value, i_max=self.maxHeatOutEdit.value,
                                i_min=0.0, duration_s=self.magUpMinsEdit.value*60, step_time_s=self.tickDuration_s)
-        if self.tempControl.readyToRamp:
+        
+        if self.tempControl.readyToRamp and self.lastTemp_K <= 5:
             self.setManualHeaterOut(i_new)
             self.printStatus("magging up")
-        else:
+        elif not self.tempControl.readyToRamp:
             self.printStatus("should be magging up, but not readyToRamp, trying to setupRamp, heater out must be 0")
             self.tempControl.setupRamp()
+        elif self.lastTemp_K > 5:
+            self.printStatus("Holding mag-up until T<5 K")
+
+        if self.temp_based_hsw_activation is None and not self.heatSwitchIsClosedCheckBox.isChecked():
+            # The user unchecked the checkbox for whether the heat switch should be
+            # closed based on temperature instead of automatically DURING the ramp up
+            # If we don't do anything now, the heat switch will never close.
+            self.ensureHeatSwitchIsClosed()
+        
+        elif self.temp_based_hsw_activation is not None and not self.heatSwitchIsClosedCheckBox.isChecked():
+            #I'm looking at the checkbox value myself because otherwise the ensure command
+            # spams stdout
+            if self.lastTemp_K >= self.temp_based_hsw_activation:
+                self.ensureHeatSwitchIsClosed()
+        
         if done:
             self.SIG_magUpDone.emit()
             self.stateStartTime=time.time()
@@ -693,6 +713,7 @@ class ADR_Gui(PyQt5.QtWidgets.QMainWindow):
         if currentHeaterPercent > thresholdHeaterPercent:
             return False
         if t.tm_hour == h and m<=t.tm_min<=m+2 and self.enableTimeBasedMagCheckbox.isChecked():
+            # On the hour and less than 2 minutes past (so we can keep trying but not the whole hour)
             if self.lastTemp_K > 4:
                 print(("not magging up because temp is %f, not below 4 K"%self.lastTemp_K))
                 self.ensureHeatSwitchIsClosed()
@@ -705,7 +726,7 @@ class ADR_Gui(PyQt5.QtWidgets.QMainWindow):
             self.printStatus("temp set point should = 0, waiting for heater out = 0.0 before switching to mag up")
             if self.tempControl.getSetTemp() > 0.001: self.tempControl.setSetTemp(0.001)
         elif self.lastHOut == 0.0:
-            LIMIT = 5.0 # this is arbitrary. Just a safeguard so you're not trying to magnetize when the 2nd stage is at like 6 or 8 K
+            LIMIT = 5.0 # 5 K is the value recommended by Joel
             if self.lastTemp_K>LIMIT:
                 print(f"in GoingToMagUp state, but temp = {self.lastTemp_K} is too high, needs to be below {LIMIT}")
                 self.ensureHeatSwitchIsClosed()
@@ -813,6 +834,10 @@ class ADR_Gui(PyQt5.QtWidgets.QMainWindow):
         self.tempControl.rampRate = r
         self.demag_min = adv.spinbox_demag_min.value()
         self.do_power_on = adv.check_power_on.isChecked()
+        if adv.check_hsw_temp.isChecked():
+            self.temp_based_hsw_activation=adv.spinbox_hsw_temp.value()
+        else:
+            self.temp_based_hsw_activation=None
         if self.show_actual_current != adv.check_show_actual_current.isChecked():
             warningBox = QMessageBox()
             warningBox.setText("restart adr_gui to show/hide actual current plot")
@@ -843,6 +868,11 @@ class ADR_Gui(PyQt5.QtWidgets.QMainWindow):
         adv.spinbox_demag_min.setValue(self.demag_min)
         adv.check_power_on.setChecked(self.do_power_on)
         adv.check_show_actual_current.setChecked(self.show_actual_current)
+        if self.temp_based_hsw_activation is None:
+            adv.check_hsw_temp.setChecked(False)
+        else:
+            adv.check_hsw_temp.setChecked(True)
+            adv.spinbox_hsw_temp.setValue(self.temp_based_hsw_activation)
 
 
 class AdvancedPopup(QDialog):

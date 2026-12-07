@@ -124,22 +124,6 @@ class IVCommon():
             plt.show()
         return dex#,val
 
-    #def get_number_of_normal_branch_pts(self,dac,fb,frac_above_turn):
-    #    ''' Determine the number of points to use in the normal branch for
-    #        dc offset removal in a smart way
-    #    '''
-
-    # def find_band_data_index_new(self,dac,fb,threshold,showplot=False):
-    #     assert True,'unfinished!!!'
-    #     # take derivatives
-    #     dfb = np.diff(y)
-    #     ddfb = np.diff(dfb)
-    
-    #     # Define IV curve regimes: superconducting, in transition, normal
-    #     sc_idx = np.argmax(abs(ddfb))+1 # find superconducting index
-    #     turn_idx = np.argmin(abs(dfb[sc_idx:]))+sc_idx+1
-    #     n_idx = int(N-(N-turn_idx)/2) # defined has half way from IV turn-around to highest Vbias point
-
     def find_bad_data_index(self,dac,fb,threshold=0.5,showplot=False):
         ''' Return the index where IV curve misbehaves.
             dac and fb(dac) must be in descending order
@@ -184,24 +168,8 @@ class IVCommon():
                 plt.plot([dex],[fb[dex]],'go')
                 plt.plot(fb[0:dex+1],'r*')
 
-                # plt.figure(2)
-                # plt.xlabel('index')
-                # plt.ylabel('$\Delta$fb')
-                # plt.plot(x,'bo-')
-                # plt.plot([dex],[x[dex]],'go')
-                #
-                # plt.figure(3)
-                # plt.xlabel('index')
-                # plt.ylabel('$\Delta$ $\Delta$ fb')
-                # plt.plot(ddfb,'bo-')
-                # plt.plot(smooth(ddfb,3))
-                # plt.plot([dex-1],[ddfb[dex-1]],'go')
                 plt.show()
         return dex, success
-
-    def remove_NaN(self,arr):
-        ''' only works on 1d vector, not array '''
-        return arr[~np.isnan(arr)]
 
     def get_turn_index_arr(self,fb_arr,showplot=False):
         ''' return the indices corresponding to the IV turnaround for a set of IV curves.
@@ -214,7 +182,7 @@ class IVCommon():
         ivTurnDex = []
         for ii in range(m):
             dex, val = self.find_first_zero(di[:,ii])
-            print(dex)
+            #print(dex)
             ivTurnDex.append(dex)
 
         if showplot:
@@ -389,7 +357,7 @@ class IVCommon():
         else:
             fig.legend(figlegend)
 
-        plt.tight_layout()
+        #plt.tight_layout()
         return fig,ax
 
     def get_value_at_rn_frac(self,rn_fracs,arr,ro):
@@ -404,15 +372,18 @@ class IVCommon():
         return: len(rn_fracs) x M array of the interpolated values
 
         '''
-        # ensure rn_fracs is a np.array
+        # ensure rn_fracs is a np.array. Note incompatibility with masked array.
         if type(rn_fracs)!=np.ndarray:
             rn_fracs = np.array(rn_fracs)
         assert len(np.where(rn_fracs>1)[0])==0, ('rn_fracs values must be < 1')
         n,m=np.shape(arr)
         result = np.zeros((len(rn_fracs),m))
         for ii in range(m):
-            x = self.remove_NaN(ro[:,ii])
-            y = self.remove_NaN(arr[:,ii])
+            x = ro[:,ii]
+            y = arr[:,ii]
+            mask = np.logical_or(np.isnan(x),np.isnan(y))
+            x = x[~mask]
+            y = y[~mask]
             YY = np.interp(rn_fracs,x[::-1],y[::-1])
 
             # over write with NaN for when data does not extend to fracRn
@@ -451,7 +422,7 @@ class IVCurveAnalyzeSingle():
         with a value much less than the TES is wired in parallel with the TES and the input inductance 
         of a squid.  There may be a parasitic resistance (rx_ohm) in series with the TES.  
     '''
-    def __init__(self,x,y,rsh_ohm,rx_ohm=0,to_i_bias=1,to_i_tes=1,analyze_on_init=True):
+    def __init__(self,x,y,rsh_ohm,rx_ohm=0,to_i_bias=1,to_i_tes=1,analyze_on_init=True,r_n_override=None):
         ''' 
             x: the x-data in ascending order 
             y: the y-data in ascending order and ensured IV curve is "right-side up" 
@@ -461,35 +432,36 @@ class IVCurveAnalyzeSingle():
             to_i_tes: convert y to current through TES
     
         '''
-        self.x_raw = np.array(x) # commanded voltage bias
-        self.y_raw = np.array(y) # measured current in some arbitrary units
+        self.x_raw = np.ma.array(x) # commanded voltage bias
+        self.y_raw = np.ma.array(y) # measured current in some arbitrary units
         self.rsh_ohm = rsh_ohm 
         self.rx_ohm = rx_ohm 
         self.to_i_tes = to_i_tes  
         self.to_i_bias = to_i_bias
+        self.good_idxs=[0,len(self.y_raw)] # potentially modified by subclasses...
 
         # get basic quantities of interest
         # here things are flipped into ascending order in voltage bias
-        if analyze_on_init: self.analyze_iv()
+        if analyze_on_init: self.analyze_iv(r_n_override=r_n_override)
         else: self.v_tes=self.i_tes=self.p_tes=self.r_tes=self.si=self.rn=self.rl=self.x=self.y=None
 
     ### Main analysis methods ----------------------------------------------------------------
     ### ---------------------------------------------------------------------------------
-
-    def analyze_iv(self,plot=False,beta=0,sc_percent_diff=5,verbose=True):
+    def analyze_iv(self,plot=False,beta=0,sc_percent_diff=5,verbose=True,r_n_override=None):
         ''' based on algorithm in pySmurf from Ari Cukierman 
 
-            creates class globals:
+            creates member variables:
             v,i,p,r _tes, in ascending order
             si: responsivity
             rn: normal resistance (a single number, not vector)
             rl: load resistance in equivalent circuit
-            x: same as x_raw.  Why am I saving this?
+            x: same as x_raw (but probably in reverse order. indices of x match those of v, i, p, r, and y.)
             y: dc offset removed tes current in computer units
         
         '''
         x,y = self.determine_iv_regimes()
-        y = self.remove_dc_offset(x,y,sc_percent_diff=sc_percent_diff,verbose=verbose)
+
+        y = self.remove_dc_offset(x,y,sc_percent_diff=sc_percent_diff,verbose=verbose,r_n_override=r_n_override)
     
         # calculate quantities of interest
         i_bias = x*self.to_i_bias # convert current bias to shunt network to physical units
@@ -498,15 +470,14 @@ class IVCurveAnalyzeSingle():
         v_tes = i_tes*r_tes # voltage over TES
         p_tes = i_tes*v_tes # electrical power on TES
 
-        R_n = np.mean(r_tes[self.normal_idx:]) # normal resistance, is it better to just use the fit?
-        R_L = np.mean(r_tes[1:self.sc_idx]) # load resistance, is it better to just use the fit?
+        R_n = np.mean(r_tes[self.normal_idx:self.good_idxs[1]]) # normal resistance, is it better to just use the fit?
+        R_L = np.mean(r_tes[1:self.sc_idx]) # load resistance, is it better to just use the fit? or the measured values 
+        # in the case that the superconducting region is full of flux jumps?
     
         # smooth the data
         smooth_dist = 5
-        w_len = 2*smooth_dist + 1
-        w = (1./float(w_len))*np.ones(w_len) # window
-        i_tes_smooth = np.convolve(i_tes, w, mode='same')
-        v_tes_smooth = np.convolve(v_tes, w, mode='same')
+        i_tes_smooth = smooth(i_tes, box_pts=smooth_dist)
+        v_tes_smooth = smooth(v_tes, box_pts=smooth_dist)
         r_tes_smooth = v_tes_smooth/i_tes_smooth
 
         # Take derivatives
@@ -515,6 +486,10 @@ class IVCurveAnalyzeSingle():
 
         # Responsivity estimate
         R_L_smooth = np.ones(len(r_tes_smooth))*R_L
+        #print(self.sc_idx)
+        if len(r_tes_smooth) <= self.sc_idx -2:
+            print(self.sc_idx, len(r_tes_smooth))
+            self.sc_idx = len(r_tes_smooth)-3
         R_L_smooth[:self.sc_idx] = dv_tes[:self.sc_idx]/di_tes[:self.sc_idx]
         r_tes_smooth_noStray = r_tes_smooth - R_L_smooth
         i0 = i_tes_smooth[:-1]
@@ -531,6 +506,8 @@ class IVCurveAnalyzeSingle():
         self.si_new = si_etf * (dv_tes/di_tes - r0 - r0*beta - rL) / ((2+rL/r0) * dv_tes/di_tes)
 
         #At least for beta = 0 and Taurus style bolometers in Velma, the equations produce almost identical results.
+
+        # I don't think rL or r0 can always be trusted though, so maybe we have garbage-in-garbage-out regardless of algorithm.
 
         self.v_tes=v_tes
         self.i_tes=i_tes
@@ -551,37 +528,42 @@ class IVCurveAnalyzeSingle():
         ''' Place data in ascending order, make IV curve right-side-up, determine 3 IV regimes: superconducting, in-transition, normal. 
             based on algorithm in pySmurf from Ari Cukierman
 
-            return: x,y,[sc_idx,turn_idx,normal_idx] 
+            return: x,y,
             x: (voltage) in ascending order
             y: (current) in ascending order that is right-side up.  Offset is not subtracted
+
+            set member variables:
             sc_idx: index that marks the end of the superconducting regime
             turn_idx: index that marks the slope=0 point
             normal_idx: index that marks the normal branch.  Indices > normal_idx are in the normal branch
         '''
-        N=len(self.x_raw)
     
         # place in ascending order
         if self.x_raw[1]-self.x_raw[0] < 0:
-            x=np.copy(self.x_raw[::-1])
-            y=np.copy(self.y_raw[::-1])
+            x=np.ma.copy(self.x_raw[::-1])
+            y=np.ma.copy(self.y_raw[::-1])
+            a,b=self.good_idxs
+            self.good_idxs = [len(x)-b, len(x)-a]
         else:
-            x=np.copy(self.x_raw) 
-            y=np.copy(self.y_raw) 
-        
+            x=np.ma.copy(self.x_raw) 
+            y=np.ma.copy(self.y_raw) 
+        b = self.good_idxs[1]
         # determine IV polarity. if negative, flip
-        pval = np.polyfit(x[-10:],y[-10:],1)
+        pval = np.ma.polyfit(x[b-10:b],y[b-10:b],1)
         if pval[0] < 0: y=y*-1
         
         # take derivatives
         dfb = np.diff(y)
-        ddfb = np.diff(dfb)
+        ddfb = np.diff(np.diff(y))
     
         # Define IV curve regimes: superconducting, in transition, normal
         sc_idx = np.argmax(abs(ddfb))+1 # superconducting index determined from maximum of 2nd derivative 
         turn_idx = np.argmin(abs(dfb[sc_idx:]))+sc_idx+1 # "turn index" where slope = 0
-        n_idx = int(N-(N-turn_idx)/2) # defined as half way from IV turn-around to highest Vbias point
-
-        self.sc_idx=sc_idx; self.turn_idx=turn_idx; self.normal_idx = n_idx
+        n_idx = b-(b-turn_idx)//2 # defined has half way from IV turn-around to highest Vbias point
+        #print(b, turn_idx, n_idx, self.good_idxs)
+        self.sc_idx=sc_idx
+        self.turn_idx=turn_idx
+        self.normal_idx = n_idx
 
         if plot:
         # plot raw data
@@ -601,7 +583,9 @@ class IVCurveAnalyzeSingle():
 
         else: return x,y
 
-    def remove_dc_offset(self,x,y,sc_percent_diff=5,plot=False,verbose=True):
+    #Note: iv_analysis_dualtes overrides this function
+    def remove_dc_offset(self,x,y,sc_percent_diff=5,plot=False,verbose=True,r_n_override=None):
+
         ''' remove DC offset of IV curve. x,y must be provided in ascending order and 
             right-side up.  This is done within self.determine_iv_regimes
         '''
@@ -611,22 +595,28 @@ class IVCurveAnalyzeSingle():
             self.sc_idx = 1 
 
         # fit normal regime, remove the offset
-        p_norm = np.polyfit(x[self.normal_idx:],y[self.normal_idx:],1)
+        if r_n_override is None:
+            p_norm = np.polyfit(x[self.normal_idx:self.good_idxs[1]],y[self.normal_idx:self.good_idxs[1]],1)
+        else:
+            p_norm = [r_n_override, -(x[-1]*r_n_override - y[-1]) ]
+
         if self.sc_idx == 0: 
-            if verbose: print('WARNING: no superconducting branch found.')
-            y-=p_norm[1] # subtract arbitrary offset using normal branch
+            print('WARNING: no superconducting branch found.')
+            y[:self.good_idxs[1]] -= p_norm[1] # subtract arbitrary offset using normal branch
+
             p_sc = None
             
         else:
             # fit superconducting branches 
             p_sc = np.polyfit(x[:self.sc_idx+1],y[:self.sc_idx+1],1)
-            y-=p_norm[1] # subtract arbitrary offset using normal branch
+            y[:self.good_idxs[1]] -= p_norm[1] # subtract arbitrary offset using normal branch
             offset_diff = abs(100*(p_norm[1]-p_sc[1])/p_norm[1])
             if offset_diff > sc_percent_diff: 
                 if verbose: print('superconducting and normal branch offsets differ by: %.2f%%.  Applying separate DC offset to superconducting branch.'%(offset_diff))
                 y[0:self.sc_idx+1]-=p_sc[1]-p_norm[1] 
 
-        self.p_norm=p_norm; self.p_sc = p_sc 
+        self.p_norm = p_norm
+        self.p_sc = p_sc 
 
         if plot:
             fig,ax=plt.subplots()
@@ -642,19 +632,23 @@ class IVCurveAnalyzeSingle():
     ### ---------------------------------------------------------------------------------
 
     def get_virp_at_rfrac(self,rfrac):
-        idx = np.argmin(abs(self.r_tes/self.rn - rfrac)) 
+        i1,i2 = self.good_idxs
+        idx = np.argmin(abs(self.r_tes[i1:i2]/self.rn - rfrac)) + i1 
         return self.v_tes[idx], self.i_tes[idx], self.r_tes[idx], self.p_tes[idx] 
 
     def get_dac_at_rfrac(self,rfrac):
-        idx = np.argmin(abs(self.r_tes/self.rn - rfrac)) 
+        i1,i2 = self.good_idxs
+        idx = np.argmin(abs(self.r_tes[i1:i2]/self.rn - rfrac)) + i1 
         return self.x[idx]
 
     def get_si_at_dac(self,dac):
-        idx = np.argmin(abs(self.x-dac))
+        i1,i2 = self.good_idxs
+        idx = np.argmin(abs(self.x[i1:i2]-dac))+ i1 
         return self.si[idx]
 
     def get_r_for_dac(self,dac,frac=True):
-        idx = np.argmin(abs(self.x-dac))
+        i1,i2 = self.good_idxs
+        idx = np.argmin(abs(self.x[i1:i2]-dac)) + i1 
         if frac: return self.r_tes[idx]/self.rn
         else: return self.r_tes[idx]
 
@@ -683,12 +677,19 @@ class IVCurveAnalyzeSingle():
         ax[0].plot(self.v_tes[self.sc_idx],self.i_tes[self.sc_idx],'r.')
         ax[0].plot(self.v_tes[self.turn_idx],self.i_tes[self.turn_idx],'r.')
         ax[0].plot(self.v_tes[self.normal_idx],self.i_tes[self.normal_idx],'r.')
-        if self.p_norm is not None: ax[0].plot(self.v_tes,np.polyval([self.p_norm[0],0],self.x)*self.to_i_tes,linestyle='--',color=colors[1])
+        if self.p_norm is not None: 
+            # not_quite_a_line = (self.p_norm[0] * self.x)*self.to_i_tes
+            # ax[0].plot(self.v_tes, not_quite_a_line ,linestyle='--', color=colors[1])
+            # What are we plotting here?
+            # Something about the above formula breaks, and the normal line fit flattens to slope=0 at
+            # low V_tes. I think that's just because v_tes is not directly proportional to v_bias or self.x
+
+            ax[0].plot(self.v_tes, self.v_tes/self.rn,linestyle='--', color=colors[1])
         if self.p_sc is not None: ax[0].plot(self.v_tes[:self.sc_idx],np.polyval([self.p_sc[0],0],self.x[:self.sc_idx])*self.to_i_tes,linestyle='--',color=colors[1])
         ax[0].set_ylabel('I')
             
         ax[1].plot(self.v_tes,self.r_tes*1e3,color=colors[0])
-        ax[1].axvspan(xmin=self.v_tes[self.sc_idx],xmax=self.v_tes[self.turn_idx],alpha=0.1)
+
         ax[1].set_ylabel(r'R (m$\Omega$)')
             
         ax[2].plot(self.v_tes[self.sc_idx:-1],self.si[self.sc_idx:],color=colors[0])
@@ -701,7 +702,7 @@ class IVCurveAnalyzeSingle():
             ax[ii].axvspan(xmin=self.v_tes[0],xmax=self.v_tes[self.sc_idx],alpha=0.1,color='r')
             ax[ii].axvspan(xmin=self.v_tes[self.sc_idx],xmax=self.v_tes[self.turn_idx],alpha=0.1)
             ax[ii].axvspan(xmin=self.v_tes[self.turn_idx],xmax=self.v_tes[self.normal_idx],alpha=0.1,color='y')
-        plt.tight_layout()
+        # plt.tight_layout() please for the love of sanity use constrained layout instead
         return fig,ax
 
 class IVCurveColumnDataExplore(IVCommon):
@@ -804,9 +805,13 @@ class IVCurveColumnDataExplore(IVCommon):
         return self._get_dac_at_rfrac_method_(rn_frac_list,self.x_raw,self.ro)
 
     # plotting methods --------------------------------------
-    def __handle_row_input__(self,row):
+    def __handle_row_input(self,row):
         ''' magic method to allow plotting functions to accept a single row to plot as input 
             or a list.  NOTE THAT ROW HERE MEANS THE ROW INDEX!!!
+
+        NOTE: This was renamed from __handle_row_input__ because names starting and ending with 2 
+        underscores should be reserved for special functions like initialization and deconstruction and 
+        defining object behavior with operators like >, <, ==, not, +-*/ etc
         '''
         if type(row)==int:
             row=[row]
@@ -816,7 +821,7 @@ class IVCurveColumnDataExplore(IVCommon):
 
     def plot_raw(self,row='all',include_legend=True,fig=None,ax=None):
         fig,ax = self._handle_figax(fig,ax)  
-        row = self.__handle_row_input__(row)
+        row = self.__handle_row_input(row)
         for ii in row:
             ax.plot(self.x_raw,self.y_raw[:,ii])
         plt.xlabel('Vb [dac]')
@@ -831,7 +836,7 @@ class IVCurveColumnDataExplore(IVCommon):
 
     def plot_iv(self,row='all',fig=None,ax=None):
         fig,ax = self._handle_figax(fig,ax) 
-        row = self.__handle_row_input__(row)
+        row = self.__handle_row_input(row)
         for ii in row:
             plt.plot(self.v[:,ii],self.i[:,ii],label='%02d'%ii)
         plt.xlabel(self.labels['iv']['x'])
@@ -841,7 +846,7 @@ class IVCurveColumnDataExplore(IVCommon):
 
     def plot_responsivity(self,row='all',fig=None,ax=None):
         fig,ax = self._handle_figax(fig,ax) 
-        row = self.__handle_row_input__(row)
+        row = self.__handle_row_input(row)
         v,r = self.get_responsivity()
         for ii in row:
             plt.plot(v[:,ii],r[:,ii])
@@ -852,7 +857,7 @@ class IVCurveColumnDataExplore(IVCommon):
 
     def plot_dy(self,row='all',fig=None,ax=None):
         fig,ax = self._handle_figax(fig,ax) 
-        row = self.__handle_row_input__(row)
+        row = self.__handle_row_input(row)
         dy = np.diff(self.i,axis=0)
         for ii in row:
             plt.plot(self.v[0:-1,ii],dy[:,ii],label='%02d'%ii)
@@ -863,7 +868,7 @@ class IVCurveColumnDataExplore(IVCommon):
 
     def plot_prn_v_dac(self,row='all',fig=None,ax=None):
         fig,ax = self._handle_figax(fig,ax) 
-        row = self.__handle_row_input__(row)
+        row = self.__handle_row_input(row)
         for ii in row:
             ax.plot(self.x_raw,self.ro[:,ii])
         ax.set_ylim(0,1.1)
@@ -873,7 +878,7 @@ class IVCurveColumnDataExplore(IVCommon):
         return fig, ax
 
 class IVSetAnalyzeRow(IVCommon):
-    def __init__(self,dac_values,fb_values_arr,state_list=None,iv_circuit=None,figtitle=None,use_IVCurveAnalyzeSingle=True):
+    def __init__(self,dac_values,fb_values_arr,state_list=None,iv_circuit=None,figtitle=None,use_IVCurveAnalyzeSingle=True,r_n_override=None):
         ''' Analyze IV set at different physical conditions for one row.
             This class is useful for inspection of IV families or for determining the power
             difference between two states (like a 300K to 77K IV chop).
@@ -934,24 +939,29 @@ class IVSetAnalyzeRow(IVCommon):
                     rsh_ohm=iv_circuit.rsh_ohm,
                     rx_ohm=iv_circuit.rx_ohm,
                     to_i_bias=iv_circuit.to_i_bias,
-                    to_i_tes=iv_circuit.to_i_tes
+                    to_i_tes=iv_circuit.to_i_tes,
+                    r_n_override=r_n_override,
                 ))
             self.fb_align, self.v, self.i, self.p, self.r = self._package_iv_globals_(self.ivs)
 
     def _package_iv_globals_(self,ivs):
-        result = []
-        for iv in ivs:
-            result_ii=[]
-            for foo in [iv.y,iv.v_tes,iv.i_tes,iv.p_tes,iv.r_tes]:
-                result_ii.append(foo)
-            result.append(result_ii)
-        result=np.array(result) # shape of result : num_sweeps x num_params x num_dacs
-        fb_align = result[:,0,:].transpose()[::-1,:]
-        v = result[:,1,:].transpose()[::-1,:]
-        i = result[:,2,:].transpose()[::-1,:]
-        p = result[:,3,:].transpose()[::-1,:]
-        r = result[:,4,:].transpose()[::-1,:]
-        return fb_align, v, i, p, r
+        """
+        Make all the data from individual IVCurveAnalyzeSingle objects into arrays
+        """
+        v_tes = np.ma.zeros((ivs[0].y.shape[0], len(ivs)))
+        i_tes = np.ma.zeros_like(v_tes)
+        p_tes = np.ma.zeros_like(v_tes)
+        r_tes = np.ma.zeros_like(v_tes)
+        fb = np.ma.zeros_like(v_tes)
+
+        for i,iv in enumerate(ivs):
+            v_tes[:,i] = iv.v_tes[::-1] # I'm not *exactly* sure why we're reversing these arrays, but ok
+            i_tes[:,i] = iv.i_tes[::-1] # values now DECREASING with increasing index, like in the raw data.
+            p_tes[:,i] = iv.p_tes[::-1] #Answer: The iv_common class has a lot of similar methods to the ivAnalyzeSingle
+            r_tes[:,i] = iv.r_tes[::-1] # class, but they all assume the data is in experimental order (high to low bias)
+            fb[:,i] = iv.y[::-1]
+
+        return fb, v_tes, i_tes, p_tes, r_tes
 
     def power_difference_analysis(self,fig=None,ax=None):
 
@@ -1043,7 +1053,7 @@ class IVSetAnalyzeColumn():
 class IVversusADRTempOneRow(IVSetAnalyzeRow):
     ''' analyze thermal transport from IV curve set from one row in which ADR temperature is varied '''
     def __init__(self,dac_values,fb_values_arr, temp_list_k, normal_resistance_fractions=[0.8,0.9],iv_circuit=None,
-                 figtitle=None,use_IVCurveAnalyzeSingle=True):
+                 figtitle=None,use_IVCurveAnalyzeSingle=True,r_n_override=None):
         ''' dac_values: np_array of dac_values (corresponding to voltage bias across TES),
                         a common dac_value for all IVs is required
             fb_values_arr: N_dac_val x N_sweep numpy array, column ordered in which columns are for different adr temperatures
@@ -1064,7 +1074,8 @@ class IVversusADRTempOneRow(IVSetAnalyzeRow):
             temp_list_k_str,
             iv_circuit,
             figtitle,
-            use_IVCurveAnalyzeSingle
+            use_IVCurveAnalyzeSingle,
+            r_n_override=r_n_override,
         )
         self.ro = self.r / self.r[0,:]
         self.v_clean, self.i_clean, self.p_clean, self.r_clean, _ = self.remove_bad_data(self.v,self.i,self.p,self.r,threshold=1)
@@ -1084,7 +1095,8 @@ class IVversusADRTempOneRow(IVSetAnalyzeRow):
     def plot_iv(self):
         plt.figure()
         for i,temperature in enumerate(self.temp_list_k):
-            plt.plot(self.v_clean, self.i_clean, label=f"T={temperature} K")
+            plt.plot(self.v_clean[:,i], self.i_clean[:,i], label=f"T={temperature} K")
+        plt.legend()
 
     def plot_pr(self):
         pPlot = self.get_value_at_rn_frac([0.995],arr=self.p,ro=self.ro)
@@ -1116,7 +1128,7 @@ class IVversusADRTempOneRow(IVSetAnalyzeRow):
         for ii in range(self.num_rn_fracs):
             if True or not np.isnan(self.p_at_rnfrac[ii,:]).any():
                 plt.plot(self.temp_list_k,self.p_at_rnfrac[ii,:],'o')
-                llabels.append('%.3f'%(self.rn_fracs[ii]))
+                llabels.append('R/Rn=%.2f'%(self.rn_fracs[ii]))
 
         if include_fits:
             for ii in range(self.num_rn_fracs):
@@ -1132,15 +1144,20 @@ class IVversusADRTempOneRow(IVSetAnalyzeRow):
         ''' Fit power versus Tbath curves to P=K(T^n-Tb^n) for each rn_fraction cut.
             Returns pfits, a num_rn_fracs x 3 array.
             Rows are for each Rn cut; columns are for K,T,n in that order
+            self.p_at_rnfrac should have the shape (num_rn_fracs, len(temp_list_k))
         '''
-        pfits=np.empty((self.num_rn_fracs,3))
+        pfits=np.zeros((self.num_rn_fracs,3))
         for ii in range(self.num_rn_fracs):
             t_arr = np.array(self.temp_list_k)
-            good_idx = np.isfinite(self.p_at_rnfrac[ii])
+            if type(self.p_at_rnfrac[ii]) is np.ma.core.MaskedArray:
+                good_idx = np.isfinite(self.p_at_rnfrac[ii].filled(fill_value=np.nan))
+            else:
+                good_idx = np.isfinite(self.p_at_rnfrac[ii])
             t_i = t_arr[good_idx]
             p_i = self.p_at_rnfrac[ii,good_idx]
-            pfit,pcov = self.fit_pvt(t_i,p_i)
-            pfits[ii,:]=pfit
+            if len(p_i) > 2:
+                pfit,pcov = self.fit_pvt(t_i,p_i)
+                pfits[ii,:]=pfit
         return pfits
 
 
@@ -1159,7 +1176,6 @@ class IVversusADRTempOneRow(IVSetAnalyzeRow):
             fit coefficients
             covarience matrix (diagonals are variance of fit parameters)
         '''
-
         lsq = leastsq(ktn_err_func,init_guess, args=(t,p),full_output=1)
         pfit, pcov, infodict, errmsg, success = lsq
         if success > 4:
@@ -1231,6 +1247,15 @@ class IVversusADRTempOneRow(IVSetAnalyzeRow):
             kwargs.pop("temp_cut")
         except KeyError:
             pass
+        try:
+            temp_cut = kwargs["temp_min"]
+            tempr_arr = np.array(temp_list_k)
+            flag_arr = tempr_arr >= temp_cut
+            temp_list_k = list(tempr_arr[flag_arr])
+            fb_values_arr = fb_values_arr[flag_arr]
+            kwargs.pop("temp_min")
+        except KeyError:
+            pass
         return cls(
             dac_values, 
             fb_values_arr.T, 
@@ -1238,6 +1263,8 @@ class IVversusADRTempOneRow(IVSetAnalyzeRow):
             iv_circuit=iv_circuit,
             **kwargs
         )
+
+
 def ktn_fit_func(v,t):
     K, T, n = v
     return K*(T**n-t**n)
@@ -1380,6 +1407,7 @@ class IVColdloadAnalyzeOneRow(IVCommon):
             Dp, dp = self.get_power_difference_1D(p_in, self.T_cl_index)
             analyze = True
         else:
+            print("in _handle_power_input, p_in is None I guess")
             Dp = dp = None
             analyze = False
         return analyze, p_in, Dp, dp
@@ -1936,13 +1964,15 @@ class IVColdloadSweepAnalyzer():
         dacs,fb = self.get_cl_sweep_dataset_for_row(row=row,bath_temp_index=bath_temp_index,cl_indices=cl_indices,dac_low=dac_low,dac_high=dac_high)
 
         if self.det_map:
-            row_name = 'Row%02d'%row
-            det_name = self.det_map.get_devname_from_row_index(row)
+            row_name = 'Row%02d'%self._row_to_sequence_index(row)
+            det_name = self.det_map.get_devname_from_row_index(self._row_to_sequence_index(row))
             position = self.det_map.map_dict[row_name]['position']
             band = self.det_map.map_dict[row_name]['band']
             typ = self.det_map.map_dict[row_name]['type']
+            print("calculating dark power I think")
             if typ == 'dark':
                 dark_power_w=None
+                predicted_power_w=None
 
             if dark_power_w is None:
                 pass 
@@ -1961,7 +1991,16 @@ class IVColdloadSweepAnalyzer():
                     foo = self.sweep_analysis_for_row(darkbolo_index,bath_temp_index,cl_indices,rn_fracs=[dark_rn_frac],dark_power_w=None)
                     dark_power_w = foo.get_power_vector_for_rnfrac(dark_rn_frac)
             
+            if predicted_power_w is None and not typ=='dark':
+                predicted_power_w=[]
+                for t,t2 in self.post_cl_temps_k:
+                    fstart, fend = self.det_map.map_dict[row_name]["freq_edges_ghz"]
+                    predicted_power_w.append(thermalPower(fstart*1e9,fend*1e9,t))
+                    print(predicted_power_w)
+                predicted_power_w = np.array(predicted_power_w)
+
         else:
+            print("No detector map object supplied. evrything will probably fail.")
             row_name=det_name=dark_power_w=None
 
         iva = IVColdloadAnalyzeOneRow(dacs,fb,

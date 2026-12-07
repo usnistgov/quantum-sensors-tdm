@@ -1,8 +1,7 @@
-    # -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 import sys
 
 import argparse
-import struct
 import time
 import pickle
 import json
@@ -10,7 +9,7 @@ import os
 
 import IPython  # ADDED JG
 
-from PyQt5 import QtGui, QtCore, QtWidgets
+from PyQt5 import QtGui, QtCore, QtWidgets, uic
 
 import named_serial
 
@@ -21,23 +20,33 @@ from cringe.DFBx2.dfbcard import dfbcard
 from cringe.BADASS.badcard import badcard
 from cringe.DFBx2.dfbclkcard import dfbclkcard
 from cringe.emu_card import EMU_Card
-from cringe.DFBx2.dfbscard import dfbscard
 from cringe.tune.tunetab import TuneTab
 from cringe.tower import towerwidget
 from cringe.calibration.caltab import CalTab
 
 from cringe.cringe_control import CRINGE_COMMANDS, build_zmq_addr
 from cringe.zmq_rep import ZmqRep
+from cringe.shared.rack_transport import write_wreg
 
 
 class Cringe(QtWidgets.QWidget):
     '''CRate Interface for NextGen Electronics'''
-    def __init__(self, parent=None, addr_vector=None, slot_vector=None, class_vector=None,
-                 seqln=30, lsync=40, tower_vector=None, argfilename=None, calibrationtab=False):
+
+    def __init__(self,
+                 parent=None,
+                 addr_vector=None,
+                 slot_vector=None,
+                 class_vector=None,
+                 seqln=30,
+                 lsync=40,
+                 tower_vector=None,
+                 argfilename=None,
+                 calibrationtab=False):
 
         super(Cringe, self).__init__()
         my_directory = os.path.dirname(__file__)
-        self.setWindowIcon(QtGui.QIcon(os.path.join(my_directory,"cringe_img.jpg")))
+        self.setWindowIcon(
+            QtGui.QIcon(os.path.join(my_directory, "cringe_img.jpg")))
 
         self.serialport = named_serial.Serial(port='rack', shared=True)
         self.seqln_timer = None
@@ -53,8 +62,8 @@ class Cringe(QtWidgets.QWidget):
 
         self.states = 64
 
-        # 		self.address = addr
-        # 		self.slot = slot
+        #       self.address = addr
+        #       self.slot = slot
         self.seqln = seqln
         self.lsync = lsync
         self.last_lsync = lsync
@@ -65,16 +74,14 @@ class Cringe(QtWidgets.QWidget):
         self.saveGlobals = {}
         self.saveClassParameters = {}
         self.loadGlobals = {}
-        # 		self.saveFilename = None
-
+        #       self.saveFilename = None
         '''global booleans'''
 
         self.PS = False
 
-        # 		self.LED = 0
-        # 		self.ST = 0
-        # 		self.GR = 0
-
+        #       self.LED = 0
+        #       self.ST = 0
+        #       self.GR = 0
         '''global variables'''
 
         self.dfbclk_XPT = 5
@@ -85,7 +92,6 @@ class Cringe(QtWidgets.QWidget):
         self.seqln = seqln
         self.SETT = 12
         self.TP = 0
-
         '''ARL default parameters'''
 
         self.ARLsense = 1024
@@ -94,7 +100,6 @@ class Cringe(QtWidgets.QWidget):
         self.RLD_track_state = True
         self.RLDpos_delay = self.RLDpos * self.frame_period
         self.RLDneg_delay = self.RLDneg * self.frame_period
-
         '''triangle default parameters'''
 
         self.dwell_val = 0
@@ -104,17 +109,14 @@ class Cringe(QtWidgets.QWidget):
         self.step_val = 8
         self.stepDACunits = float(256)
         self.tri_idx = False
-
         '''BAD16 class globals'''
 
         self.bad_delay = 5
-        # 		self.bad_wreg0 = (0 << 25) | (self.ST << 16) | (self.LED << 14) | (self.bad_delay << 10) | self.seqln
-
+        #       self.bad_wreg0 = (0 << 25) | (self.ST << 16) | (self.LED << 14) | (self.bad_delay << 10) | self.seqln
         '''DFB class global registers'''
         self.dfb_wreg4 = 0
         self.dfb_wreg6 = 0
         self.dfb_wreg7 = 0
-
         '''card global default variables'''
 
         self.mode = 1
@@ -124,704 +126,140 @@ class Cringe(QtWidgets.QWidget):
         self.addr_vector = addr_vector
         self.class_vector = class_vector
         self.tower_vector = tower_vector
-        # 		self.slot_vector = [1,3,10]
-        # 		self.addr_vector = [1,3,32]
-        # 		self.class_vector = ['DFBCLK', 'DFBx2','BAD16']
-        # 		self.slot_vector = [1,3,4,5,6,10,11]
-        # 		self.addr_vector = [1,3,5,7,9,32,33]
-        # 		self.class_vector = ['DFBCLK', 'DFBx2', 'DFBx2', 'DFBx2', 'DFBx2', 'BAD16', 'BAD16']
+        #       self.slot_vector = [1,3,10]
+        #       self.addr_vector = [1,3,32]
+        #       self.class_vector = ['DFBCLK', 'DFBx2','BAD16']
+        #       self.slot_vector = [1,3,4,5,6,10,11]
+        #       self.addr_vector = [1,3,5,7,9,32,33]
+        #       self.class_vector = ['DFBCLK', 'DFBx2', 'DFBx2', 'DFBx2', 'DFBx2', 'BAD16', 'BAD16']
         self.crate_widgets = []
-        # 		self.enb = [0,0,0,0,0,0,0]
-        # 		self.cal_coeffs = [0,0,0,0,0,0,0]
-        # 		self.appTrim =[0,0,0,0,0,0,0]
+        #       self.enb = [0,0,0,0,0,0,0]
+        #       self.cal_coeffs = [0,0,0,0,0,0,0]
+        #       self.appTrim =[0,0,0,0,0,0,0]
 
-        self.setWindowTitle("CRINGE")  # Phase Offset Widget
-        self.setGeometry(30, 30, 800, 1000)
-        self.setContentsMargins(0, 0, 0, 0)
-        # 		self.setFixedWidth(1400)
-
-        self.layout_widget = QtWidgets.QWidget(self)
-        self.layout = QtWidgets.QGridLayout(self)
+        uic.loadUi(os.path.join(my_directory, 'cringe.ui'), self)
 
         log.debug(tc.INIT + tc.BOLD + "building GUI" + tc.ENDC)
 
-        '''
-        build widget for file management controls
-        '''
-        self.file_mgmt_widget = QtWidgets.QGroupBox(self)
-        # 		self.file_mgmt_widget.setFlat(1)
-        self.file_mgmt_widget.setFixedWidth(1080)
-        self.file_mgmt_widget.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.file_mgmt_widget.setTitle("FILE MANAGEMENT INTERFACE")
-
-        self.file_mgmt_layout = QtWidgets.QGridLayout(self.file_mgmt_widget)
-        self.file_mgmt_layout.setContentsMargins(5, 5, 5, 5)
-        self.file_mgmt_layout.setSpacing(5)
-
-        self.loadsetup = QtWidgets.QPushButton(self, text="load setup")
-        self.loadsetup.setFixedHeight(25)
-        self.loadsetup.setEnabled(1)
-        self.file_mgmt_layout.addWidget(
-            self.loadsetup, 0, 0, 1, 1, QtCore.Qt.AlignLeft)
-        self.loadsetup.clicked.connect(self.loadSettings)
-
-        self.savesetup = QtWidgets.QPushButton(self, text="save setup")
-        self.savesetup.setFixedHeight(25)
-        self.savesetup.setEnabled(1)
-        self.file_mgmt_layout.addWidget(
-            self.savesetup, 0, 1, 1, 1, QtCore.Qt.AlignLeft)
-        self.savesetup.clicked.connect(self.saveSettings)
-
-        self.sendsetup = QtWidgets.QPushButton(self, text="re-assert setup")
-        self.sendsetup.setFixedHeight(25)
-        self.sendsetup.setEnabled(1)
-        self.file_mgmt_layout.addWidget(
-            self.sendsetup, 0, 2, 1, 1, QtCore.Qt.AlignLeft)
-        self.sendsetup.clicked.connect(self.assertSettings)
-
-        self.filenameEdit = QtWidgets.QLineEdit()
-        self.filenameEdit.setReadOnly(True)
-        self.file_mgmt_layout.addWidget(self.filenameEdit, 0, 4, 1, 4)
-
-        self.filename_label = QtWidgets.QLabel("file")
-        self.file_mgmt_layout.addWidget(
-            self.filename_label, 0, 3, 1, 1, QtCore.Qt.AlignRight)
-
-        self.layout.addWidget(self.file_mgmt_widget, 0, 0, 1, 2)
-
-        '''
-        build widget for SYSTEM GLOBALS header
-        '''
-        self.sys_glob_hdr_widget = QtWidgets.QGroupBox(self)
-        self.sys_glob_hdr_widget.setFixedWidth(1080)
-        self.sys_glob_hdr_widget.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.sys_glob_hdr_widget.setTitle("SYSTEM GLOBALS")
-
-        self.sys_glob_layout = QtWidgets.QGridLayout(self.sys_glob_hdr_widget)
-        self.sys_glob_layout.setContentsMargins(5, 5, 5, 5)
-        self.sys_glob_layout.setSpacing(5)
-
-        self.seqln_spin = QtWidgets.QSpinBox()
-        self.seqln_spin.setRange(4, 64)
-        # 		self.seqln_spin.setFixedWidth(45)
-        self.seqln_spin.setSingleStep(1)
-        self.seqln_spin.setKeyboardTracking(0)
-        self.seqln_spin.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.seqln_spin.setValue(self.seqln)
-        self.seqln_spin.setAlignment(QtCore.Qt.AlignRight)
-        self.sys_glob_layout.addWidget(self.seqln_spin, 0, 0, 1, 1)
-        self.seqln_spin.valueChanged.connect(self.seqln_changed)
-
-        self.seqln_lbl = QtWidgets.QLabel("sequence length")
-        # 		self.seqln_lbl.setAlignment(QtCore.Qt.AlignLeft)
-        self.sys_glob_layout.addWidget(
-            self.seqln_lbl, 0, 1, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.lsync_spin = QtWidgets.QSpinBox()
-        self.lsync_spin.setRange(20, 256)
-        # 		self.lsync_spin.setFixedWidth(45)
-        self.lsync_spin.setSingleStep(1)
-        self.lsync_spin.setKeyboardTracking(0)
-        self.lsync_spin.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.lsync_spin.setValue(self.lsync)
-        self.lsync_spin.setAlignment(QtCore.Qt.AlignRight)
-        self.sys_glob_layout.addWidget(self.lsync_spin, 0, 2, 1, 1)
-        self.lsync_spin.valueChanged.connect(self.lsync_changed)
-
-        self.seqln_lbl = QtWidgets.QLabel("line period")
-        self.sys_glob_layout.addWidget(
-            self.seqln_lbl, 0, 3, 1, 2, QtCore.Qt.AlignLeft)
-
-        if log.verbosity >= logging.VERBOSITY_DEBUG:
-            self.debug_full_tune_button = QtWidgets.QPushButton("debug: extern tune")
-            self.debug_full_tune_button.setFixedHeight(25)
-            self.sys_glob_layout.addWidget(
-                self.debug_full_tune_button, 0, 3, 1, 2, QtCore.Qt.AlignLeft)
-            self.debug_full_tune_button.clicked.connect(self.extern_tune)
-
-        self.sys_glob_send = QtWidgets.QPushButton(self, text="send system globals")
-        self.sys_glob_send.setFixedHeight(25)
-        # 		self.sys_glob_send.setFixedWidth(160)
-        self.sys_glob_layout.addWidget(
-            self.sys_glob_send, 0, 5, 1, 2, QtCore.Qt.AlignRight)
-        self.sys_glob_send.clicked.connect(self.send_all_sys_globals)
-
-        self.layout.addWidget(self.sys_glob_hdr_widget, 1,
-                              0, 1, 1, QtCore.Qt.AlignLeft)
-
-        '''
-        build widget for SYSTEM CONTROL header
-        '''
-        self.sys_control_hdr_widget = QtWidgets.QGroupBox(self)
-        self.sys_control_hdr_widget.setFixedWidth(1080)
-        self.sys_control_hdr_widget.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.sys_control_hdr_widget.setTitle("SYSTEM CONTROL")
-
-        self.sys_control_layout = QtWidgets.QGridLayout(self.sys_control_hdr_widget)
-        self.sys_control_layout.setContentsMargins(5, 5, 5, 5)
-        self.sys_control_layout.setSpacing(5)
-
-        self.crate_power = QtWidgets.QToolButton(self, text='crate power ON')
-        self.crate_power.setFixedHeight(25)
-        self.crate_power.setCheckable(1)
-        self.crate_power.setChecked(1)
+        # Apply stylesheets that depend on runtime color values
         self.crate_power.setStyleSheet("background-color: #" + tc.green + ";")
-        # 		self.crate_power.setFixedWidth(160)
-        self.sys_control_layout.addWidget(
-            self.crate_power, 0, 0, 1, 1, QtCore.Qt.AlignLeft)
-        # 		self.crate_power.setEnabled(0)
-        self.crate_power.toggled.connect(self.cratePower)
-
-        self.server_lock = QtWidgets.QToolButton(self, text="server LOCK OFF")
-        self.server_lock.setToolTip(
-            "engage when SERVER is running to prevent changing of critical parameters")
-        self.server_lock.setFixedHeight(25)
-        self.server_lock.setCheckable(1)
-        self.server_lock.setChecked(self.locked)
         self.server_lock.setStyleSheet("background-color: #" + tc.green + ";")
-        # 		self.resync_system.setFixedWidth(160)
-        self.sys_control_layout.addWidget(
-            self.server_lock, 0, 1, 1, 1)  # , QtCore.Qt.AlignLeft)
+        self.PS_button.setStyleSheet("background-color: #" + tc.red + ";")
+        self.tri_idx_button.setStyleSheet("background-color: #" + tc.red + ";")
+
+        # Set initial values from constructor arguments (override .ui defaults)
+        self.seqln_spin.setValue(self.seqln)
+        self.lsync_spin.setValue(self.lsync)
+        self.server_lock.setChecked(self.locked)
+        self.RLD_frame.setChecked(self.RLD_track_state)
+        self.RLD_time.setChecked(not self.RLD_track_state)
+
+        # Set computed indicator text
+        self.ARLsense_eng_indicator.setText(str((self.ARLsense) / 16.383)[:6])
+        self.RLDpos_eng_indicator.setText(
+            str((self.RLDpos) * self.frame_period)[:6])
+        self.RLDneg_eng_indicator.setText(
+            str(self.RLDneg * self.frame_period)[:6])
+        self.period_indicator.setText(
+            str(2 * (2**self.dwell_val) * (2**self.range_val)))
+        self.period_eng_indicator.setText(
+            str(int(self.period_indicator.text()) * self.lsync * 0.008))
+        self.amp_indicator.setText(str((2**self.range_val) * self.step_val))
+        self.amp_eng_indicator.setText(
+            str(int(self.amp_indicator.text()) / 16.383)[:6])
+        self.freq_eng_indicator.setText(
+            str(1000 / float(self.period_eng_indicator.text()))[:6])
+
+        # Connect signals
+        self.loadsetup.clicked.connect(self.loadSettings)
+        self.savesetup.clicked.connect(self.saveSettings)
+        self.sendsetup.clicked.connect(self.assertSettings)
+        self.seqln_spin.valueChanged.connect(self.seqln_changed)
+        self.lsync_spin.valueChanged.connect(self.lsync_changed)
+        self.sys_glob_send.clicked.connect(self.send_all_sys_globals)
+        self.crate_power.toggled.connect(self.cratePower)
         self.server_lock.toggled.connect(self.lockServer)
-
-        self.send_all_globals = QtWidgets.QPushButton(self, text="send globals")
-        self.send_all_globals.setFixedHeight(25)
-        # 		self.send_all_globals.setFixedWidth(160)
-        self.sys_control_layout.addWidget(
-            self.send_all_globals, 0, 2, 1, 1)  # , QtCore.Qt.AlignLeft)
         self.send_all_globals.clicked.connect(self.send_ALL_globals)
-
-        self.send_all_states_chns = QtWidgets.QPushButton(self, text="send arrayed")
-        self.send_all_states_chns.setFixedHeight(25)
-        # 		self.send_all_states_chns.setFixedWidth(160)
-        self.sys_control_layout.addWidget(
-            self.send_all_states_chns, 0, 3, 1, 1)  # , QtCore.Qt.AlignLeft)
         self.send_all_states_chns.clicked.connect(self.send_ALL_states_chns)
-
-        self.cal_system = QtWidgets.QPushButton(self, text="CALIBRATE")
-        self.cal_system.setFixedHeight(25)
-        # 		self.cal_system.setFixedWidth(160)
-        self.sys_control_layout.addWidget(
-            self.cal_system, 0, 4, 1, 1)  # , QtCore.Qt.AlignLeft)
         self.cal_system.clicked.connect(self.phcal_system)
-
-        self.resync_system = QtWidgets.QPushButton(self, text="RESYNC")
-        self.resync_system.setFixedHeight(25)
-        # 		self.resync_system.setFixedWidth(160)
-        self.sys_control_layout.addWidget(
-            self.resync_system, 0, 5, 1, 1)  # , QtCore.Qt.AlignLeft)
         self.resync_system.clicked.connect(self.system_resync)
-
-        self.full_init_button = QtWidgets.QPushButton(self, text="init")
-        self.full_init_button.setFixedHeight(25)
-        self.sys_control_layout.addWidget(self.full_init_button, 0, 6, 1, 1)
         self.full_init_button.clicked.connect(self.full_crate_init)
-
-        self.layout.addWidget(self.sys_control_hdr_widget,
-                              1, 1, 1, 1, QtCore.Qt.AlignRight)
-
-        '''
-        build widget for CLASS GLOBALS header
-        '''
-        self.class_glob_hdr_widget = QtWidgets.QGroupBox(self)
-        self.class_glob_hdr_widget.setFixedWidth(1080)
-        self.class_glob_hdr_widget.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.class_glob_hdr_widget.setTitle("DFB/BAD CLASS GLOBALS")
-
-        self.class_glob_layout = QtWidgets.QGridLayout(self.class_glob_hdr_widget)
-        self.class_glob_layout.setContentsMargins(5, 5, 5, 5)
-        self.class_glob_layout.setSpacing(5)
-
-        self.SETT_spin = QtWidgets.QSpinBox()
-        self.SETT_spin.setRange(0, 255)
-        self.SETT_spin.setSingleStep(1)
-        self.SETT_spin.setKeyboardTracking(0)
-        self.SETT_spin.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.SETT_spin.setValue(self.SETT)
-        self.SETT_spin.setAlignment(QtCore.Qt.AlignRight)
-        self.class_glob_layout.addWidget(self.SETT_spin, 0, 0, 1, 1)
         self.SETT_spin.valueChanged.connect(self.SETT_changed)
-
-        self.SETT_spin_lbl = QtWidgets.QLabel("SETT")
-        self.class_glob_layout.addWidget(
-            self.SETT_spin_lbl, 0, 1, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.NSAMP_spin = QtWidgets.QSpinBox()
-        self.NSAMP_spin.setRange(0, 255)
-        self.NSAMP_spin.setSingleStep(1)
-        self.NSAMP_spin.setKeyboardTracking(0)
-        self.NSAMP_spin.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.NSAMP_spin.setAlignment(QtCore.Qt.AlignRight)
-        self.NSAMP_spin.setValue(self.NSAMP)
-        self.class_glob_layout.addWidget(self.NSAMP_spin, 1, 0, 1, 1)
         self.NSAMP_spin.valueChanged.connect(self.NSAMP_changed)
-
-        self.NSAMP_spin_lbl = QtWidgets.QLabel("NSAMP (SETT+NSAMP+2<=line period)")
-        self.class_glob_layout.addWidget(
-            self.NSAMP_spin_lbl, 1, 1, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.prop_delay_spin = QtWidgets.QSpinBox()
-        self.prop_delay_spin.setRange(0, 15)
-        self.prop_delay_spin.setSingleStep(1)
-        self.prop_delay_spin.setKeyboardTracking(0)
-        self.prop_delay_spin.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.prop_delay_spin.setValue(self.prop_delay)
-        self.prop_delay_spin.setAlignment(QtCore.Qt.AlignRight)
-        self.class_glob_layout.addWidget(self.prop_delay_spin, 0, 2, 1, 1)
         self.prop_delay_spin.valueChanged.connect(self.prop_delay_changed)
-
-        self.prop_delay_lbl = QtWidgets.QLabel("DFB prop delay")
-        self.class_glob_layout.addWidget(
-            self.prop_delay_lbl, 0, 3, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.dfb_delay_spin = QtWidgets.QSpinBox()
-        self.dfb_delay_spin.setRange(0, 15)
-        self.dfb_delay_spin.setSingleStep(1)
-        self.dfb_delay_spin.setKeyboardTracking(0)
-        self.dfb_delay_spin.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.dfb_delay_spin.setValue(self.dfb_delay)
-        self.dfb_delay_spin.setAlignment(QtCore.Qt.AlignRight)
-        self.class_glob_layout.addWidget(self.dfb_delay_spin, 0, 4, 1, 1)
         self.dfb_delay_spin.valueChanged.connect(self.dfb_delay_changed)
-
-        self.card_delay_lbl = QtWidgets.QLabel("DFB card delay")
-        self.class_glob_layout.addWidget(
-            self.card_delay_lbl, 0, 5, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.bad_delay_spin = QtWidgets.QSpinBox()
-        self.bad_delay_spin.setRange(0, 15)
-        self.bad_delay_spin.setSingleStep(1)
-        self.bad_delay_spin.setKeyboardTracking(0)
-        self.bad_delay_spin.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.bad_delay_spin.setValue(self.bad_delay)
-        self.bad_delay_spin.setAlignment(QtCore.Qt.AlignRight)
-        self.class_glob_layout.addWidget(self.bad_delay_spin, 1, 4, 1, 1)
         self.bad_delay_spin.valueChanged.connect(self.bad_delay_changed)
-
-        self.card_delay_lbl = QtWidgets.QLabel("BAD16 card delay")
-        self.class_glob_layout.addWidget(
-            self.card_delay_lbl, 1, 5, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.dfbx2_xpt_mode = QtWidgets.QComboBox()
-        self.dfbx2_xpt_mode.setFixedHeight(25)
-        self.dfbx2_xpt_mode.addItem('0: A-C-B-D')
-        self.dfbx2_xpt_mode.addItem('1: C-A-D-B')
-        self.dfbx2_xpt_mode.addItem('2: B-D-A-C')
-        self.dfbx2_xpt_mode.addItem('3: D-B-C-A')
-        self.dfbx2_xpt_mode.addItem('4: A-B-C-D')
-        self.dfbx2_xpt_mode.addItem('5: C-D-A-B')
-        self.dfbx2_xpt_mode.addItem('6: B-A-D-C')
-        self.dfbx2_xpt_mode.addItem('7: D-C-B-A')
-        self.class_glob_layout.addWidget(self.dfbx2_xpt_mode, 0, 6, 1, 1)
         self.dfbx2_xpt_mode.currentIndexChanged.connect(self.dfbx2_XPT_changed)
-
-        self.status_lbl = QtWidgets.QLabel("DFBx2 XPT mode")
-        self.class_glob_layout.addWidget(
-            self.status_lbl, 0, 7, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.tp_mode = QtWidgets.QComboBox()
-        self.tp_mode.setFixedHeight(25)
-        self.tp_mode.addItem('DEADBEEF')
-        self.tp_mode.addItem('55555555')
-        self.tp_mode.addItem('AAAAAAAA')
-        self.tp_mode.addItem('33333333')
-        self.tp_mode.addItem('0F0F0F0F')
-        self.tp_mode.addItem('00FF00FF')
-        self.tp_mode.addItem('0000FFFF')
-        self.tp_mode.addItem('00000000')
-        self.tp_mode.addItem('FFFFFFFF')
-        self.tp_mode.addItem('8BADF00D')
-        self.class_glob_layout.addWidget(self.tp_mode, 0, 8, 1, 1)
         self.tp_mode.currentIndexChanged.connect(self.TP_changed)
-
-        self.status_lbl = QtWidgets.QLabel("test pattern")
-        self.class_glob_layout.addWidget(
-            self.status_lbl, 0, 9, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.class_glb_send = QtWidgets.QPushButton(self, text="send class globals")
-        self.class_glb_send.setFixedHeight(25)
-        self.class_glb_send.setFixedWidth(200)
-        self.class_glob_layout.addWidget(
-            self.class_glb_send, 0, 10, 1, 1, QtCore.Qt.AlignLeft)
         self.class_glb_send.clicked.connect(self.send_all_class_globals)
-
-        self.dfbclk_xpt_mode = QtWidgets.QComboBox()
-        self.dfbclk_xpt_mode.setFixedHeight(25)
-        self.dfbclk_xpt_mode.setToolTip(
-            "MCLK & LSYNC are hard wired to data pipes 1 & 2, choose mode 5 to get CH1 data on A/B")
-        self.dfbclk_xpt_mode.addItem('0: FANOUT')
-        self.dfbclk_xpt_mode.addItem('1: BKPLN')
-        self.dfbclk_xpt_mode.addItem('2: SYNC25')
-        self.dfbclk_xpt_mode.addItem('3: SYNC10')
-        self.dfbclk_xpt_mode.addItem('4: M-L-C-D')
-        self.dfbclk_xpt_mode.addItem('5: M-L-A-B')
-        self.dfbclk_xpt_mode.addItem('6: M-L-D-C')
-        self.dfbclk_xpt_mode.addItem('7: M-L-B-A')
-        self.dfbclk_xpt_mode.setToolTip(
-            "FANOUT = M-L-M-L, BKPLN = M-L-LSYNC-FRSYNC, SYNC25 = M-L-25-25, SYNC10 = M-L-10-10")
-        self.dfbclk_xpt_mode.setCurrentIndex(5)
-        self.class_glob_layout.addWidget(self.dfbclk_xpt_mode, 1, 6, 1, 1)
         self.dfbclk_xpt_mode.currentIndexChanged.connect(
             self.dfbclk_XPT_changed)
-
-        self.status_lbl = QtWidgets.QLabel("DFBCLK XPT mode")
-        self.class_glob_layout.addWidget(
-            self.status_lbl, 1, 7, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.PS_button = QtWidgets.QToolButton(self, text='PS')
-        self.PS_button.setFixedHeight(25)
-        self.PS_button.setCheckable(1)
-        self.PS_button.setChecked(self.PS)
-        self.PS_button.setStyleSheet("background-color: #" + tc.red + ";")
-        self.class_glob_layout.addWidget(
-            self.PS_button, 1, 8, 1, 1, QtCore.Qt.AlignRight)
         self.PS_button.toggled.connect(self.PS_changed)
-
-        self.status_lbl = QtWidgets.QLabel("parallel stream")
-        self.class_glob_layout.addWidget(
-            self.status_lbl, 1, 9, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.layout.addWidget(self.class_glob_hdr_widget, 2, 0, 1, 2)
-
-        '''
-        build widget for ARL control
-        '''
-        self.arl_widget = QtWidgets.QGroupBox(self)
-        # 		self.tri_wvfm_widget.setFixedHeight(25)
-        self.arl_widget.setTitle("DFB AUTO RELOCK CONTROL")
-        self.arl_layout = QtWidgets.QGridLayout(self.arl_widget)
-        self.arl_layout.setContentsMargins(5, 5, 5, 5)
-        self.arl_layout.setSpacing(5)
-
-        ''' flux jump threshold '''
-
-        self.ARLsense_title = QtWidgets.QLabel("flux jump threshold")
-        self.arl_layout.addWidget(
-            self.ARLsense_title, 0, 0, 1, 1, QtCore.Qt.AlignRight)
-
-        # 		self.ARLsense_vernier = QRadioButton(self, text = "vernier")
-        # 		self.ARLsense_vernier.setCheckable(1)
-        # 		self.ARLsense_vernier.setChecked(0)
-        # 		self.arl_layout.addWidget(self.ARLsense_vernier,1,0,1,1,QtCore.Qt.AlignLeft)
-
-        self.ARLsense_spin = QtWidgets.QSpinBox()
-        self.ARLsense_spin.setRange(0, 16383)
-        self.ARLsense_spin.setFixedHeight(25)
-        self.ARLsense_spin.setSingleStep(256)
-        self.ARLsense_spin.setKeyboardTracking(0)
-        self.ARLsense_spin.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.ARLsense_spin.setValue(self.ARLsense)
-        self.arl_layout.addWidget(
-            self.ARLsense_spin, 1, 0, 1, 1, QtCore.Qt.AlignRight)
         self.ARLsense_spin.valueChanged.connect(self.ARLsense_changed)
-
-        # 		self.ARLsense_lbl = QLabel("2^N index")
-        # 		self.arl_layout.addWidget(self.ARLsense_lbl,1,2,1,1,QtCore.Qt.AlignLeft)
-
-        # 		self.ARLsense_indicator = QLineEdit()
-        # 		self.ARLsense_indicator.setReadOnly(True)
-        # 		self.ARLsense_indicator.setFixedHeight(25)
-        # 		self.ARLsense_indicator.setText('%5i'%(self.ARLsense))
-        # 		self.ARLsense_indicator.setAlignment(QtCore.Qt.AlignRight)
-        # 		self.ARLsense_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        # 		self.arl_layout.addWidget(self.ARLsense_indicator, 2,0,1,2,QtCore.Qt.AlignRight)
-
-        self.ARLsense_indicator_lbl = QtWidgets.QLabel("DAC units")
-        self.arl_layout.addWidget(
-            self.ARLsense_indicator_lbl, 1, 1, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.ARLsense_eng_indicator = QtWidgets.QLineEdit()
-        self.ARLsense_eng_indicator.setReadOnly(True)
-        self.ARLsense_eng_indicator.setFixedHeight(25)
-        self.ARLsense_eng_indicator.setText(str((self.ARLsense)/16.383)[:6])
-        self.ARLsense_eng_indicator.setAlignment(QtCore.Qt.AlignRight)
-        self.ARLsense_eng_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.arl_layout.addWidget(
-            self.ARLsense_eng_indicator, 2, 0, 1, 1, QtCore.Qt.AlignRight)
-
-        self.ARLsense_eng_indicator_lbl = QtWidgets.QLabel("mV")
-        self.arl_layout.addWidget(
-            self.ARLsense_eng_indicator_lbl, 2, 1, 1, 1, QtCore.Qt.AlignLeft)
-
-        ''' [+] event reset delay '''
-
-        self.RLDpos_title = QtWidgets.QLabel("[+] event reset delay")
-        self.arl_layout.addWidget(
-            self.RLDpos_title, 0, 2, 1, 1, QtCore.Qt.AlignRight)
-
-        self.RLDpos_spin = QtWidgets.QSpinBox()
-        self.RLDpos_spin.setRange(1, 65535)
-        self.RLDpos_spin.setFixedHeight(25)
-        self.RLDpos_spin.setSingleStep(16)
-        self.RLDpos_spin.setKeyboardTracking(0)
-        self.RLDpos_spin.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.RLDpos_spin.setValue(self.RLDpos)
-        self.arl_layout.addWidget(
-            self.RLDpos_spin, 1, 2, 1, 1, QtCore.Qt.AlignRight)
         self.RLDpos_spin.valueChanged.connect(self.RLDpos_changed)
-
-        self.RLDpos_indicator_lbl = QtWidgets.QLabel("FRM units")
-        self.arl_layout.addWidget(
-            self.RLDpos_indicator_lbl, 1, 3, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.RLDpos_eng_indicator = QtWidgets.QLineEdit()
-        self.RLDpos_eng_indicator.setReadOnly(True)
-        self.RLDpos_eng_indicator.setFixedHeight(25)
-        self.RLDpos_eng_indicator.setText(
-            str((self.RLDpos)*self.frame_period)[:6])
-        self.RLDpos_eng_indicator.setAlignment(QtCore.Qt.AlignRight)
-        self.RLDpos_eng_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.arl_layout.addWidget(
-            self.RLDpos_eng_indicator, 2, 2, 1, 1, QtCore.Qt.AlignRight)
-        # 		self.RLDpos_eng_indicator.textChanged.connect(self.RLDwarning)
-
-        self.RLDpos_eng_indicator_lbl = QtWidgets.QLabel("\u00B5s")
-        self.arl_layout.addWidget(
-            self.RLDpos_eng_indicator_lbl, 2, 3, 1, 1, QtCore.Qt.AlignLeft)
-
-        ''' [-] event reset delay '''
-
-        self.RLDneg_title = QtWidgets.QLabel("[-] event reset delay")
-        self.arl_layout.addWidget(
-            self.RLDneg_title, 0, 4, 1, 1, QtCore.Qt.AlignRight)
-
-        self.RLDneg_spin = QtWidgets.QSpinBox()
-        self.RLDneg_spin.setRange(1, 65535)
-        self.RLDneg_spin.setFixedHeight(25)
-        self.RLDneg_spin.setSingleStep(16)
-        self.RLDneg_spin.setKeyboardTracking(0)
-        self.RLDneg_spin.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.RLDneg_spin.setValue(self.RLDneg)
-        self.arl_layout.addWidget(
-            self.RLDneg_spin, 1, 4, 1, 1, QtCore.Qt.AlignRight)
         self.RLDneg_spin.valueChanged.connect(self.RLDneg_changed)
-
-        self.RLDneg_indicator_lbl = QtWidgets.QLabel("FRM units")
-        self.arl_layout.addWidget(
-            self.RLDneg_indicator_lbl, 1, 5, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.RLDneg_eng_indicator = QtWidgets.QLineEdit()
-        self.RLDneg_eng_indicator.setReadOnly(True)
-        self.RLDneg_eng_indicator.setFixedHeight(25)
-        self.RLDneg_eng_indicator.setText(
-            str(self.RLDneg*self.frame_period)[:6])
-        self.RLDneg_eng_indicator.setAlignment(QtCore.Qt.AlignRight)
-        self.RLDneg_eng_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.arl_layout.addWidget(
-            self.RLDneg_eng_indicator, 2, 4, 1, 1, QtCore.Qt.AlignRight)
-        # 		self.RLDneg_eng_indicator.textChanged.connect(self.RLDwarning)
-
-        self.RLDneg_eng_indicator_lbl = QtWidgets.QLabel("\u00B5s")
-        self.arl_layout.addWidget(
-            self.RLDneg_eng_indicator_lbl, 2, 5, 1, 1, QtCore.Qt.AlignLeft)
-
-        ''' track control '''
-
-        self.RLD_track = QtWidgets.QLabel("track")
-        self.arl_layout.addWidget(
-            self.RLD_track, 0, 6, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.RLD_frame = QtWidgets.QRadioButton(self, text="frame")
-        self.RLD_frame.setCheckable(1)
-        self.RLD_frame.setChecked(self.RLD_track_state)
-        self.arl_layout.addWidget(
-            self.RLD_frame, 1, 6, 1, 1, QtCore.Qt.AlignLeft)
         self.RLD_frame.clicked.connect(self.track_changed)
-
-        self.RLD_time = QtWidgets.QRadioButton(self, text="time")
-        self.RLD_time.setCheckable(1)
-        self.RLD_time.setChecked(not(self.RLD_track_state))
-        self.arl_layout.addWidget(
-            self.RLD_time, 2, 6, 1, 1, QtCore.Qt.AlignLeft)
         self.RLD_time.clicked.connect(self.track_changed)
-
-        self.layout.addWidget(self.arl_widget, 3, 0, 1, 1)
-
-        '''
-        build widget for Triangle Waveform Generator
-        '''
-        self.tri_wvfm_widget = QtWidgets.QGroupBox(self)
-        self.tri_wvfm_widget.setTitle("DFB/BAD TRIANGLE WAVEFORM GENERATOR")
-        self.tri_wvfm_layout = QtWidgets.QGridLayout(self.tri_wvfm_widget)
-        self.tri_wvfm_layout.setContentsMargins(5, 5, 5, 5)
-        self.tri_wvfm_layout.setSpacing(5)
-
-        self.dwell = QtWidgets.QSpinBox()
-        self.dwell.setRange(0, 15)
-        self.dwell.setFixedHeight(25)
-        self.dwell.setSingleStep(1)
-        self.dwell.setKeyboardTracking(0)
-        self.dwell.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.dwell.setValue(self.dwell_val)
-        self.tri_wvfm_layout.addWidget(
-            self.dwell, 0, 0, 1, 1, QtCore.Qt.AlignRight)
         self.dwell.valueChanged.connect(self.dwell_changed)
-
-        self.dwell_lbl = QtWidgets.QLabel("dwell (2^N)")
-        self.tri_wvfm_layout.addWidget(
-            self.dwell_lbl, 0, 1, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.range = QtWidgets.QSpinBox()
-        self.range.setRange(1, 14)
-        self.range.setFixedHeight(25)
-        self.range.setSingleStep(1)
-        self.range.setKeyboardTracking(0)
-        self.range.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.range.setValue(self.range_val)
-        self.tri_wvfm_layout.addWidget(
-            self.range, 0, 2, 1, 1, QtCore.Qt.AlignRight)
         self.range.valueChanged.connect(self.range_changed)
-
-        self.range_lbl = QtWidgets.QLabel("steps (2^N)")
-        self.tri_wvfm_layout.addWidget(
-            self.range_lbl, 0, 3, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.step = QtWidgets.QSpinBox()
-        self.step.setRange(1, 16383)
-        self.step.setFixedHeight(25)
-        self.step.setSingleStep(1)
-        self.step.setKeyboardTracking(0)
-        self.step.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.step.setValue(self.step_val)
-        self.tri_wvfm_layout.addWidget(
-            self.step, 0, 4, 1, 1, QtCore.Qt.AlignRight)
         self.step.valueChanged.connect(self.step_changed)
-
-        self.step_lbl = QtWidgets.QLabel("step size")
-        self.tri_wvfm_layout.addWidget(
-            self.step_lbl, 0, 5, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.period_indicator = QtWidgets.QLineEdit()
-        self.period_indicator.setReadOnly(True)
-        # 		self.period_indicator.setFixedWidth(120)
-        self.period_indicator.setText(
-            str(2*(2**self.dwell_val)*(2**self.range_val)))
-        self.period_indicator.setAlignment(QtCore.Qt.AlignRight)
-        self.period_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.tri_wvfm_layout.addWidget(
-            self.period_indicator, 2, 0, 1, 1, QtCore.Qt.AlignRight)
-
-        self.period_indicator_lbl =QtWidgets. QLabel("period")
-        self.tri_wvfm_layout.addWidget(
-            self.period_indicator_lbl, 2, 1, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.period_eng_indicator = QtWidgets.QLineEdit()
-        self.period_eng_indicator.setReadOnly(True)
-        # 		self.period_eng_indicator.setFixedWidth(120)
-        # 		self.period_eng_indicator.setText(str(2*(2**self.dwell_val)*(2**self.range_val)))
-        self.period_eng_indicator.setText(
-            str(int(self.period_indicator.text())*self.lsync*0.008))
-        self.period_eng_indicator.setAlignment(QtCore.Qt.AlignRight)
-        self.period_eng_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.tri_wvfm_layout.addWidget(
-            self.period_eng_indicator, 3, 0, 1, 1, QtCore.Qt.AlignRight)
-
-        self.period_eng_indicator_lbl = QtWidgets.QLabel("period [""\u00B5s]")
-        self.tri_wvfm_layout.addWidget(
-            self.period_eng_indicator_lbl, 3, 1, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.amp_indicator = QtWidgets.QLineEdit()
-        self.amp_indicator.setReadOnly(True)
-        # 		self.amp_indicator.setFixedWidth(80)
-        self.amp_indicator.setText(str((2**self.range_val)*self.step_val))
-        self.amp_indicator.setAlignment(QtCore.Qt.AlignRight)
-        self.amp_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.tri_wvfm_layout.addWidget(
-            self.amp_indicator, 2, 2, 1, 1, QtCore.Qt.AlignRight)
-
-        self.amp_indicator_lbl = QtWidgets.QLabel("amplitude")
-        self.tri_wvfm_layout.addWidget(
-            self.amp_indicator_lbl, 2, 3, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.amp_eng_indicator = QtWidgets.QLineEdit()
-        self.amp_eng_indicator.setReadOnly(True)
-        # 		self.amp_eng_indicator.setFixedWidth(80)
-        self.amp_eng_indicator.setText(
-            str(int(self.amp_indicator.text())/16.383)[:6])
-        self.amp_eng_indicator.setAlignment(QtCore.Qt.AlignRight)
-        self.amp_eng_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.tri_wvfm_layout.addWidget(
-            self.amp_eng_indicator, 3, 2, 1, 1, QtCore.Qt.AlignRight)
-
-        self.amp_eng_indicator_lbl = QtWidgets.QLabel("amplitude [mV]")
-        self.tri_wvfm_layout.addWidget(
-            self.amp_eng_indicator_lbl, 3, 3, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.tri_idx_button = QtWidgets.QToolButton(self, text='LSYNC')
-        self.tri_idx_button.setFixedHeight(25)
-        self.tri_idx_button.setCheckable(1)
-        self.tri_idx_button.setChecked(self.tri_idx)
-        self.tri_idx_button.setStyleSheet("background-color: #" + tc.red + ";")
-        self.tri_wvfm_layout.addWidget(
-            self.tri_idx_button, 0, 6, 1, 1, QtCore.Qt.AlignRight)
         self.tri_idx_button.toggled.connect(self.tri_idx_changed)
-
-        self.tri_idx_lbl = QtWidgets.QLabel("timebase")
-        self.tri_wvfm_layout.addWidget(
-            self.tri_idx_lbl, 0, 7, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.tri_send = QtWidgets.QPushButton(self, text="send triangle")
-        self.tri_send.setFixedHeight(25)
-        self.tri_send.setFixedWidth(200)
-        self.tri_wvfm_layout.addWidget(
-            self.tri_send, 2, 4, 1, 4, QtCore.Qt.AlignRight)
         self.tri_send.clicked.connect(self.send_triangle)
 
-        self.freq_eng_indicator = QtWidgets.QLineEdit()
-        self.freq_eng_indicator.setReadOnly(True)
-        # 		self.freq_eng_indicator.setFixedWidth(80)
-        self.freq_eng_indicator.setText(
-            str(1000/float(self.period_eng_indicator.text()))[:6])
-        self.freq_eng_indicator.setAlignment(QtCore.Qt.AlignRight)
-        self.freq_eng_indicator.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.tri_wvfm_layout.addWidget(
-            self.freq_eng_indicator, 3, 4, 1, 1, QtCore.Qt.AlignRight)
+        # Conditional debug button (not in .ui — depends on runtime verbosity)
+        if log.verbosity >= logging.VERBOSITY_DEBUG:
+            self.debug_full_tune_button = QtWidgets.QPushButton(
+                "debug: extern tune")
+            self.debug_full_tune_button.setFixedHeight(25)
+            self.sys_glob_layout.addWidget(self.debug_full_tune_button, 0, 3,
+                                           1, 2, QtCore.Qt.AlignLeft)
+            self.debug_full_tune_button.clicked.connect(self.extern_tune)
 
-        self.amp_eng_indicator_lbl = QtWidgets.QLabel("freq [kHz]")
-        self.tri_wvfm_layout.addWidget(
-            self.amp_eng_indicator_lbl, 3, 5, 1, 1, QtCore.Qt.AlignLeft)
-
-        self.layout.addWidget(self.tri_wvfm_widget, 3, 1,
-                              1, 1, QtCore.Qt.AlignRight)
-
+        log.debug(tc.INIT + tc.BOLD + "building GUI" + tc.ENDC)
         '''
         build tab widget for crate cards
         '''
-        self.crate_widget = QtWidgets.QTabWidget(self)
-        self.crate_widget.setTabShape(1)
-
         for idx, val in enumerate(self.class_vector):
             if val == "DFBCLK":
-                self.card_widget = dfbclkcard(
-                    parent=self, addr=self.addr_vector[idx], slot=self.slot_vector[idx], seqln=self.seqln, lsync=self.lsync)
+                self.card_widget = dfbclkcard(parent=self,
+                                              addr=self.addr_vector[idx],
+                                              slot=self.slot_vector[idx],
+                                              seqln=self.seqln,
+                                              lsync=self.lsync)
                 tab_lbl = " DFBx1CLK: " + \
                     str(self.slot_vector[idx]) + "/" + \
                     str(self.addr_vector[idx]) + " "
-                self.scale_factor = self.card_widget.dfbclk_widget1.state_vectors[0].width(
-                )
+                self.scale_factor = self.card_widget.dfbclk_widget1.state_vectors[
+                    0].width()
             if val == "DFBx2":
-                self.card_widget = dfbcard(
-                    parent=self, addr=self.addr_vector[idx], slot=self.slot_vector[idx], seqln=self.seqln, lsync=self.lsync)
-                # 				self.card_widget.setStyleSheet("background-color: #" + tc.grey + ";color : #" + tc.white)
+                self.card_widget = dfbcard(parent=self,
+                                           addr=self.addr_vector[idx],
+                                           slot=self.slot_vector[idx],
+                                           seqln=self.seqln,
+                                           lsync=self.lsync)
                 tab_lbl = " DFBx2: " + \
                     str(self.slot_vector[idx]) + "/" + \
                     str(self.addr_vector[idx]) + " "
-            # 				tab_lbl.setStyleSheet("background-color: #" + tc.grey + ";color : #" + tc.white)
-            # 				self.scale_factor = self.card_widget.dfbx2_widget1.state_vectors[0].width()
             if val == "BAD16":
-                self.card_widget = badcard(
-                    parent=self, addr=self.addr_vector[idx], slot=self.slot_vector[idx], seqln=self.seqln, lsync=self.lsync)
+                self.card_widget = badcard(parent=self,
+                                           addr=self.addr_vector[idx],
+                                           slot=self.slot_vector[idx],
+                                           seqln=self.seqln,
+                                           lsync=self.lsync)
                 tab_lbl = " BAD16: " + \
                     str(self.slot_vector[idx]) + "/" + \
                     str(self.addr_vector[idx]) + " "
-            if val == "DFBs":
-                self.card_widget = dfbscard(
-                    parent=self, addr=self.addr_vector[idx], slot=self.slot_vector[idx], lsync=self.lsync)
-                tab_lbl = " DFBscream: " + \
-                    str(self.slot_vector[idx]) + "/" + \
-                    str(self.addr_vector[idx]) + " "
+
+            # There used to be a DFBs card here but ctr determined it
+            # was not used by anyone due to a bug that would prevent
+            # basically all communication with it.
+            # Carl says someone used it once. This means that the 
+            # code got broken afterwards, but before migration to GitHub?
+            # Anyway, main branch CRINGE still has the dfb/scream code.
+            # Single Channel REAdout Module?
             self.crate_widgets.append(self.card_widget)
             self.crate_widget.addTab(self.card_widget, tab_lbl)
+
         self.tune_widget = TuneTab(self)
         self.crate_widget.addTab(self.tune_widget, "Tune")
         self.crate_widgets.append(self.tune_widget)
@@ -843,52 +281,18 @@ class Cringe(QtWidgets.QWidget):
             self.tower_widget = None
 
         log.debug("code checkpoint 1")
-
-        # 		'''
-        # 		create TABs for embedding DFBx1CLK functional widget
-        # 		'''
-        # 		self.card_widget = dfbclkcard(parent=self, addr=1, slot=1, seqln=self.seqln, lsync=self.lsync)
-        # 		self.crate_widgets.append(self.card_widget)
-        # 		self.crate_widget.addTab(self.card_widget, "DFBx1CLK: 1/1")
-        #
-        # 		'''
-        # 		create TABs for embedding DFBx2 functional widgets
-        # 		'''
-        # 		self.card_widget = dfbcard(parent=self, addr=3, slot=3, seqln=self.seqln, lsync=self.lsync)
-        # # 		self.scale_factor = self.card_widget.dfbx2_widget1.width()
-        # 		self.scale_factor = self.card_widget.dfbx2_widget1.state_vectors[0].width()
-        # 		self.crate_widgets.append(self.card_widget)
-        # 		self.crate_widget.addTab(self.card_widget, "DFBx2:3/3")
-        #
-        # 		self.card_widget = dfbcard(parent=self, addr=5, slot=4, seqln=self.seqln, lsync=self.lsync)
-        # 		self.crate_widgets.append(self.card_widget)
-        # 		self.crate_widget.addTab(self.card_widget, "DFBx2:4/5")
-        #
-        # 		'''
-        # 		create TAB for embedding BAD16 functional widgets
-        # 		'''
-        # 		self.card_widget = badcard(parent=self, addr=33, slot=10, seqln=self.seqln, lsync=self.lsync)
-        # 		self.crate_widgets.append(self.card_widget)
-        # 		self.crate_widget.addTab(self.card_widget, "BAD16:10/33")
-
-        '''build crate TAB widget'''
-        self.layout.addWidget(self.crate_widget, 4, 0, 1, 2)
-
         '''
         resize widgets for relative, platform dependent variability
         '''
-        # 		self.scale_factor = self.dfbcard_widget1.dfbx2_widget1.width()
-        # 		print self.scale_factor
         rm = 90
         self.file_mgmt_widget.setFixedWidth(int(self.scale_factor + rm))
-        self.sys_glob_hdr_widget.setFixedWidth(int(self.scale_factor/2 + rm/3))
+        self.sys_glob_hdr_widget.setFixedWidth(
+            int(self.scale_factor / 2 + rm / 3))
         self.sys_control_hdr_widget.setFixedWidth(
-            int(self.scale_factor/2 + rm/3))
+            int(self.scale_factor / 2 + rm / 3))
         self.class_glob_hdr_widget.setFixedWidth(int(self.scale_factor + rm))
-        self.arl_widget.setFixedWidth(int(self.scale_factor/2+rm/3))
-        self.tri_wvfm_widget.setFixedWidth(int(self.scale_factor/2+rm/3))
-        # 		self.card_glb_widget.setFixedWidth(self.dfbx2card_widget1.width()/2+10)
-        # 		self.class_interface_widget.setFixedWidth(self.dfbx2card_widget1.width()/2+10)
+        self.arl_widget.setFixedWidth(int(self.scale_factor / 2 + rm / 3))
+        self.tri_wvfm_widget.setFixedWidth(int(self.scale_factor / 2 + rm / 3))
         self.setFixedWidth(int(self.scale_factor + rm + 20))
         self.setFixedHeight(1000)
 
@@ -903,8 +307,8 @@ class Cringe(QtWidgets.QWidget):
 
         self.control_socket = ZmqRep(self, build_zmq_addr(host='*'))
         self.control_socket.gotMessage.connect(self.handleMessage)
-        # maybe abstracted too far?  Have the data structure point to 
-        # the method name - here add a element 'func' as unbound method 
+        # maybe abstracted too far?  Have the data structure point to
+        # the method name - here add a element 'func' as unbound method
         self.cringe_commands = CRINGE_COMMANDS.copy()
         for command in self.cringe_commands:
             self.cringe_commands[command]['func'] = self.__getattribute__(
@@ -927,7 +331,8 @@ class Cringe(QtWidgets.QWidget):
                 import traceback
                 import sys
                 exc_type, exc_value, exc_traceback = sys.exc_info()
-                s = traceback.format_exception(exc_type, exc_value, exc_traceback)
+                s = traceback.format_exception(exc_type, exc_value,
+                                               exc_traceback)
                 print("TRACEBACK")
                 print("".join(s))
                 print("TRACEBACK DONE")
@@ -975,20 +380,38 @@ class Cringe(QtWidgets.QWidget):
         return True, ""
 
     def rpc_set_tower_channel(self, cardname, bayname, dacvalue):
-        self.tune_widget.mm.setTowerChannelDAC(cardname, bayname, int(dacvalue))
+        self.tune_widget.mm.setTowerChannelDAC(cardname, bayname,
+                                               int(dacvalue))
         return True, ""
 
-    def rpc_set_tower_card_all_channels(self, cardname, dacvalue):
-        self.tune_widget.mm.setTowerCardAllChannelsToSameDAC(cardname, int(dacvalue))
+    def rpc_set_channel_offset(self, col, row, a_or_b, dac):
+        if a_or_b == "a":
+            set_a = int(dac)
+            set_b = None
+        else: # cringe_control function asserts that a_or_b is either "a" or "b"
+            set_a = None
+            set_b = int(dac)
+            # if you pass None to the changedfbrow function, it doesn't modify
+            # that value
+        self.tune_widget.mm.changedfbrow(
+            col=int(col),
+            row=int(row),
+            d2aA=set_a,
+            d2aB=set_b
+        )
+        return True, ""
 
+
+    def rpc_set_tower_card_all_channels(self, cardname, dacvalue):
+        self.tune_widget.mm.setTowerCardAllChannelsToSameDAC(
+            cardname, int(dacvalue))
 
     def rpc_relock_fba(self, col, row):
         self.tune_widget.mm.relockFBA(int(col), int(row))
         return True, ""
-            
 
     def rpc_relock_fbb(self, col, row):
-        self.tune_widget.mm.relockFBB(int(col), int(row))    
+        self.tune_widget.mm.relockFBB(int(col), int(row))
         return True, ""
 
     def rpc_relock_all_locked_fba(self, col):
@@ -996,11 +419,18 @@ class Cringe(QtWidgets.QWidget):
             self.tune_widget.mm.relockFBAifLocked(int(col), row)
         return True, ""
 
+    def rpc_relock_all_locked_fbb(self, col):
+        for row in range(self.seqln):
+            self.tune_widget.mm.relockFBBifLocked(int(col), row)
+        return True, ""
+
     def rpc_set_fb_i(self, col, fb_i):
         # two step setting to make sure the gui doesn't ignore it
         self.tune_widget.mm.changedfbrow(col=int(col), row="master", I=0)
-        self.tune_widget.mm.changedfbrow(col=int(col), row="master", I=int(fb_i))
-        return True, ""        
+        self.tune_widget.mm.changedfbrow(col=int(col),
+                                         row="master",
+                                         I=int(fb_i))
+        return True, ""
 
     def rpc_set_arl_off(self, col):
         # if the master is already off, setting it to off won't change any others
@@ -1012,11 +442,21 @@ class Cringe(QtWidgets.QWidget):
     def rpc_set_fba_offset(self, col, fba_offset):
         # two step setting to make sure the gui doesn't ignore it
         self.tune_widget.mm.changedfbrow(col=int(col), row="master", d2aA=0)
-        self.tune_widget.mm.changedfbrow(col=int(col), row="master", d2aA=int(fba_offset))
+        self.tune_widget.mm.changedfbrow(col=int(col),
+                                         row="master",
+                                         d2aA=int(fba_offset))
         return True, ""
 
     def rpc_set_seq_len(self, length):
         self.seqln_spin.setValue(int(length))
+        return True, ""
+
+    def rpc_save_config(self, filename):
+        self._save_settings(filename)
+        return True, ""
+
+    def rpc_resync(self):
+        self.resync_system.click()
         return True, ""
 
     def seqln_changed(self):
@@ -1058,15 +498,15 @@ class Cringe(QtWidgets.QWidget):
         self.lsync = self.lsync_spin.value()
         if self.lsync == self.last_lsync:
             return
-        log.debug(tc.WARNING + "Line period changed:",
-                  self.lsync * 8, "ns", tc.ENDC)
+        log.debug(tc.WARNING + "Line period changed:", self.lsync * 8, "ns",
+                  tc.ENDC)
 
         # when the clock widget sends wreg2 it actually sends lsync to the clock card
         self.crate_widgets[0].dfbclk_widget2.lsync_indicator.setText(
             str(self.lsync))
         if self.lsync < 40:
-            # 			print tc.FCTCALL + "parallel stream engaged" + tc.ENDC
-            # 			print
+            #           print tc.FCTCALL + "parallel stream engaged" + tc.ENDC
+            #           print
             self.PS_button.setChecked(1)
         self.tri_period_changed()
         self.frame_period_changed()
@@ -1074,18 +514,20 @@ class Cringe(QtWidgets.QWidget):
 
     def frame_period_changed(self):
         self.frame_period = self.lsync * self.seqln * 0.008
-        log.debug(tc.WARNING + "frame period changed:",
-                  self.frame_period, "\u00B5s", tc.ENDC)
+        log.debug(tc.WARNING + "frame period changed:", self.frame_period,
+                  "\u00B5s", tc.ENDC)
 
         if self.RLD_frame.isChecked() == True:
             self.RLDwarning()
             self.RLDpos_eng_indicator.setText(
-                str((self.RLDpos)*self.frame_period)[:6])
+                str((self.RLDpos) * self.frame_period)[:6])
             self.RLDneg_eng_indicator.setText(
-                str((self.RLDneg)*self.frame_period)[:6])
+                str((self.RLDneg) * self.frame_period)[:6])
         if self.RLD_time.isChecked() == True:
-            self.RLDpos_spin.setValue(int(self.RLDpos_delay/self.frame_period))
-            self.RLDneg_spin.setValue(int(self.RLDneg_delay/self.frame_period))
+            self.RLDpos_spin.setValue(
+                int(self.RLDpos_delay / self.frame_period))
+            self.RLDneg_spin.setValue(
+                int(self.RLDneg_delay / self.frame_period))
 
     def dfb_delay_changed(self):
         if self.dfb_delay_timer == None:
@@ -1107,11 +549,6 @@ class Cringe(QtWidgets.QWidget):
                 LED = self.crate_widgets[idx].LED
                 ST = self.crate_widgets[idx].ST
                 self.send_dfb_wreg7(LED, ST, self.card_addr)
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send CARD_DELAY parameter to SCREAM card:", tc.ENDC)
-
-                self.crate_widgets[idx].send_global("CARD", self.dfb_delay)
         if self.locked == 0:
             self.system_resync()
         self.dfb_delay_timer.stop()
@@ -1126,8 +563,8 @@ class Cringe(QtWidgets.QWidget):
     def change_bad_delay(self):
         log.debug(tc.FCTCALL + "send card delay to all BAD16 cards:" + tc.ENDC)
         self.bad_delay = self.bad_delay_spin.value()
-        # 		mask = 0xfffc3ff
-        # 		self.bad_wreg0 = (self.bad_wreg0 & mask) | (self.bad_delay << 10)
+        #       mask = 0xfffc3ff
+        #       self.bad_wreg0 = (self.bad_wreg0 & mask) | (self.bad_delay << 10)
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if val == "BAD16":
@@ -1147,7 +584,8 @@ class Cringe(QtWidgets.QWidget):
         self.prop_delay_timer.start(750)
 
     def change_prop_delay(self):
-        log.debug(tc.FCTCALL + "send propagation delay to all DFB cards:" + tc.ENDC)
+        log.debug(tc.FCTCALL + "send propagation delay to all DFB cards:" +
+                  tc.ENDC)
 
         self.prop_delay = self.prop_delay_spin.value()
         for idx, val in enumerate(self.class_vector):
@@ -1160,19 +598,15 @@ class Cringe(QtWidgets.QWidget):
                 LED = self.crate_widgets[idx].LED
                 ST = self.crate_widgets[idx].ST
                 self.send_dfb_wreg7(LED, ST, self.card_addr)
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send PROP_DELAY parameter to SCREAM card:", tc.ENDC)
 
-                self.crate_widgets[idx].send_global("PROP", self.prop_delay)
         if self.locked == 0:
             self.system_resync()
         self.prop_delay_timer.stop()
         self.prop_delay_timer = None
 
     def dfbclk_XPT_changed(self):
-        log.debug(
-            tc.FCTCALL + "send crosspoint switch setting to DFBx1CLK card:" + tc.ENDC)
+        log.debug(tc.FCTCALL +
+                  "send crosspoint switch setting to DFBx1CLK card:" + tc.ENDC)
         self.dfbclk_XPT = self.dfbclk_xpt_mode.currentIndex()
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
@@ -1180,23 +614,20 @@ class Cringe(QtWidgets.QWidget):
                 self.send_dfbclk_wreg6(self.card_addr)
 
     def dfbx2_XPT_changed(self):
-        log.debug(
-            tc.FCTCALL + "send crosspoint switch setting to all DFBx2 cards:" + tc.ENDC)
+        log.debug(tc.FCTCALL +
+                  "send crosspoint switch setting to all DFBx2 cards:" +
+                  tc.ENDC)
 
         self.dfbx2_XPT = self.dfbx2_xpt_mode.currentIndex()
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if val == "DFBx2":
                 self.send_dfbx2_wreg6(self.card_addr)
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send XPT parameter to SCREAM card:", tc.ENDC)
 
-                self.crate_widgets[idx].send_global("XPT", self.dfbx2_XPT)
 
     def TP_changed(self):
-        log.debug(
-            tc.FCTCALL + "send test pattern parameters to all DFB cards:" + tc.ENDC)
+        log.debug(tc.FCTCALL +
+                  "send test pattern parameters to all DFB cards:" + tc.ENDC)
 
         self.TP = self.tp_mode.currentIndex()
         for idx, val in enumerate(self.class_vector):
@@ -1212,11 +643,6 @@ class Cringe(QtWidgets.QWidget):
                 self.send_GPI4()
             if val == "DFBx2":
                 self.send_GPI4()
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send Test Pattern Mode parameters to SCREAM card:", tc.ENDC)
-
-                self.crate_widgets[idx].send_global("TP", self.TP)
 
     def NSAMP_changed(self):
         if self.NSAMP_delay_timer == None:
@@ -1234,14 +660,7 @@ class Cringe(QtWidgets.QWidget):
                 self.send_dfbclk_wreg6(self.card_addr)
             if val == "DFBx2":
                 self.send_dfbx2_wreg6(self.card_addr)
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send NSAMP parameter to SCREAM card:", tc.ENDC)
 
-                self.crate_widgets[idx].send_global("NSAMP", self.NSAMP)
-            # 		self.system_resync()
-            # If we're not going to resync let's at least write the changes to the 
-            # cringe json file
         self.writeGlobalsToDotCringeDirectory()
         self.NSAMP_delay_timer.stop()
         self.NSAMP_delay_timer = None
@@ -1266,15 +685,7 @@ class Cringe(QtWidgets.QWidget):
                 LED = self.crate_widgets[idx].LED
                 ST = self.crate_widgets[idx].ST
                 self.send_dfb_wreg7(LED, ST, self.card_addr)
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send SETTLE parameter to SCREAM card:", tc.ENDC)
 
-                self.crate_widgets[idx].send_global("SETT", self.SETT)
-
-            # 		self.system_resync()
-            # If we're not going to resync let's at least write the changes to the 
-            # cringe json file
         self.writeGlobalsToDotCringeDirectory()
         self.SETT_delay_timer.stop()
         self.SETT_delay_timer = None
@@ -1282,15 +693,19 @@ class Cringe(QtWidgets.QWidget):
     def PS_changed(self):
         self.PS = self.PS_button.isChecked()
         if self.PS == 1:
-            self.PS_button.setStyleSheet(
-                "background-color: #" + tc.green + ";")
+            self.PS_button.setStyleSheet("background-color: #" + tc.green +
+                                         ";")
             log.debug(
-                tc.FCTCALL + "send parallel stream to all DFB cards: parallel stream engaged" + tc.ENDC)
+                tc.FCTCALL +
+                "send parallel stream to all DFB cards: parallel stream engaged"
+                + tc.ENDC)
 
         else:
             self.PS_button.setStyleSheet("background-color: #" + tc.red + ";")
             log.debug(
-                tc.FCTCALL + "send parallel stream to all DFB cards: parallel stream disengaged" + tc.ENDC)
+                tc.FCTCALL +
+                "send parallel stream to all DFB cards: parallel stream disengaged"
+                + tc.ENDC)
 
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
@@ -1298,11 +713,6 @@ class Cringe(QtWidgets.QWidget):
                 self.send_dfbclk_wreg6(self.card_addr)
             if val == "DFBx2":
                 self.send_dfbx2_wreg6(self.card_addr)
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send Parallel Stream Boolean to SCREAM card:", tc.ENDC)
-
-                self.crate_widgets[idx].send_global("PS", self.PS)
 
     def DFBx2class_glb_chg_msg(self):
         log.debug(tc.FCTCALL + "DFBx2 CLASS global changed:", tc.ENDC)
@@ -1315,23 +725,20 @@ class Cringe(QtWidgets.QWidget):
 
     def change_ARLsense(self):
         log.debug(
-            tc.FCTCALL + "send ARL sensitivity parameter to all DFB cards:", tc.ENDC)
+            tc.FCTCALL + "send ARL sensitivity parameter to all DFB cards:",
+            tc.ENDC)
 
         self.ARLsense = self.ARLsense_spin.value()
-        # 		self.ARLsense_indicator.setText("%5i"%(self.ARLsense))
-        self.ARLsense_eng_indicator.setText(str((self.ARLsense)/16.383)[:6])
+        #       self.ARLsense_indicator.setText("%5i"%(self.ARLsense))
+        self.ARLsense_eng_indicator.setText(str((self.ARLsense) / 16.383)[:6])
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if val == "DFBCLK" or val == "DFBx2":
-                log.debug(
-                    tc.FCTCALL + "send ARL sensitivity parameter to", val, "card:", tc.ENDC)
+                log.debug(tc.FCTCALL + "send ARL sensitivity parameter to",
+                          val, "card:", tc.ENDC)
 
                 self.send_dfb_GPI16()
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send ARL sensitivity parameter to SCREAM card:", tc.ENDC)
 
-                self.crate_widgets[idx].send_ARL("ARLsense", self.ARLsense)
         self.ARLsense_timer.stop()
         self.ARLsense_timer = None
 
@@ -1343,25 +750,23 @@ class Cringe(QtWidgets.QWidget):
 
     def change_RLDpos(self):
         log.debug(
-            tc.FCTCALL + "send ARL positive relock delay parameter to all DFB cards:", tc.ENDC)
+            tc.FCTCALL +
+            "send ARL positive relock delay parameter to all DFB cards:",
+            tc.ENDC)
 
         self.RLDpos = self.RLDpos_spin.value()
         self.RLDpos_delay = self.frame_period * self.RLDpos
-        # 		self.RLDpos_indicator.setText("%5i"%(self.RLDpos))
+        #       self.RLDpos_indicator.setText("%5i"%(self.RLDpos))
         self.RLDpos_eng_indicator.setText(
-            str((self.RLDpos)*self.frame_period)[:6])
+            str((self.RLDpos) * self.frame_period)[:6])
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if (val == "DFBCLK" or val == "DFBx2"):
-                log.debug(
-                    tc.FCTCALL + "send RLD positive delay parameter to", val, "card:", tc.ENDC)
+                log.debug(tc.FCTCALL + "send RLD positive delay parameter to",
+                          val, "card:", tc.ENDC)
 
                 self.send_dfb_GPI17()
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send RLD positive delay parameter to SCREAM card:", tc.ENDC)
 
-                self.crate_widgets[idx].send_ARL("RLDpos", self.RLDpos)
         self.RLDpos_timer.stop()
         self.RLDpos_timer = None
 
@@ -1373,25 +778,23 @@ class Cringe(QtWidgets.QWidget):
 
     def change_RLDneg(self):
         log.debug(
-            tc.FCTCALL + "send ARL negative relock delay parameter to all DFB cards:", tc.ENDC)
+            tc.FCTCALL +
+            "send ARL negative relock delay parameter to all DFB cards:",
+            tc.ENDC)
 
         self.RLDneg = self.RLDneg_spin.value()
         self.RLDneg_delay = self.frame_period * self.RLDneg
-        # 		self.RLDneg_indicator.setText("%5i"%(self.RLDneg))
+        #       self.RLDneg_indicator.setText("%5i"%(self.RLDneg))
         self.RLDneg_eng_indicator.setText(
-            str((self.RLDneg)*self.frame_period)[:6])
+            str((self.RLDneg) * self.frame_period)[:6])
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if (val == "DFBCLK" or val == "DFBx2"):
-                log.debug(
-                    tc.FCTCALL + "send RLD negative delay parameter to", val, "card:", tc.ENDC)
+                log.debug(tc.FCTCALL + "send RLD negative delay parameter to",
+                          val, "card:", tc.ENDC)
 
                 self.send_dfb_GPI18()
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send RLD negative delay parameter to SCREAM card:", tc.ENDC)
 
-                self.crate_widgets[idx].send_ARL("RLDneg", self.RLDneg)
         self.RLDneg_timer.stop()
         self.RLDneg_timer = None
 
@@ -1400,7 +803,9 @@ class Cringe(QtWidgets.QWidget):
 
     def RLDwarning(self):
         log.debug(
-            tc.WARNING + "ARL physical relock delay changed: this may impact relocking", tc.ENDC)
+            tc.WARNING +
+            "ARL physical relock delay changed: this may impact relocking",
+            tc.ENDC)
 
     '''triangle methods'''
 
@@ -1431,22 +836,24 @@ class Cringe(QtWidgets.QWidget):
         if self.ampDACunits > 16383:
             self.ampDACunits = 16383
         self.amp_indicator.setText('%5i' % self.ampDACunits)
-        mV = 1000*self.ampDACunits/16383.0
-        log.debug(tc.WARNING + "triangle amplitude changed:", mV, "mV", tc.ENDC)
+        mV = 1000 * self.ampDACunits / 16383.0
+        log.debug(tc.WARNING + "triangle amplitude changed:", mV, "mV",
+                  tc.ENDC)
         self.amp_eng_indicator.setText('%4.3f' % mV)
 
     def tri_period_changed(self):
-        self.periodDACunits = float(2*self.dwellDACunits*self.rangeDACunits)
+        self.periodDACunits = float(2 * self.dwellDACunits *
+                                    self.rangeDACunits)
         self.period_indicator.setText('%6i' % self.periodDACunits)
         if self.tri_idx == 0:
-            uSecs = self.periodDACunits*self.lsync*0.008
+            uSecs = self.periodDACunits * self.lsync * 0.008
         else:
-            uSecs = self.periodDACunits*self.lsync*self.seqln*0.008
-        kHz = 1000/uSecs
+            uSecs = self.periodDACunits * self.lsync * self.seqln * 0.008
+        kHz = 1000 / uSecs
         self.period_eng_indicator.setText('%7.3f' % uSecs)
         self.freq_eng_indicator.setText('%6.3f' % kHz)
-        log.debug(tc.WARNING + "triangle period changed:",
-                  '%7.3f' % uSecs, "\u00B5s", tc.ENDC)
+        log.debug(tc.WARNING + "triangle period changed:", '%7.3f' % uSecs,
+                  "\u00B5s", tc.ENDC)
 
     def tri_idx_changed(self):
         log.debug(tc.FCTCALL + "triangle time base changed:", tc.ENDC)
@@ -1454,12 +861,12 @@ class Cringe(QtWidgets.QWidget):
         self.tri_period_changed()
         self.send_triangle()
         if self.tri_idx == 1:
-            self.tri_idx_button.setStyleSheet(
-                "background-color: #" + tc.green + ";")
+            self.tri_idx_button.setStyleSheet("background-color: #" +
+                                              tc.green + ";")
             self.tri_idx_button.setText('FRAME')
         else:
-            self.tri_idx_button.setStyleSheet(
-                "background-color: #" + tc.red + ";")
+            self.tri_idx_button.setStyleSheet("background-color: #" + tc.red +
+                                              ";")
             self.tri_idx_button.setText('LSYNC')
 
     '''system global methods'''
@@ -1472,43 +879,50 @@ class Cringe(QtWidgets.QWidget):
         self.resync_system.setEnabled(self.power_state)
         if self.power_state == 1:
 
-            log.info(
-                tc.INIT + "cycle power to crate through EMU: power ON", tc.ENDC)
+            log.info(tc.INIT + "cycle power to crate through EMU: power ON",
+                     tc.ENDC)
 
-            self.crate_power.setStyleSheet(
-                "background-color: #" + tc.green + ";")
+            self.crate_power.setStyleSheet("background-color: #" + tc.green +
+                                           ";")
             self.crate_power.setText('crate power ON')
             self.emu.powerOn()
             log.debug(
-                tc.FAIL + "calibration has been lost as result of power cycle:", tc.ENDC)
+                tc.FAIL +
+                "calibration has been lost as result of power cycle:", tc.ENDC)
 
-            log.debug(
-                tc.INIT + "reset ALL phase offsets for DFB/BAD cards:", tc.ENDC)
+            log.debug(tc.INIT + "reset ALL phase offsets for DFB/BAD cards:",
+                      tc.ENDC)
 
             for idx, val in enumerate(self.class_vector):
                 self.card_addr = self.addr_vector[idx]
                 if val == "DFBCLK":
-                    log.debug(tc.FCTCALL + "reset phase offsets for DFBCLK card address",
-                              self.addr_vector[idx], tc.ENDC)
+                    log.debug(
+                        tc.FCTCALL +
+                        "reset phase offsets for DFBCLK card address",
+                        self.addr_vector[idx], tc.ENDC)
 
                     self.crate_widgets[idx].dfbclk_widget3.resetALLphase()
                 if val == "DFBx2":
-                    log.debug(tc.FCTCALL + "reset phase offsets for DFBx2 card address",
-                              self.addr_vector[idx], tc.ENDC)
+                    log.debug(
+                        tc.FCTCALL +
+                        "reset phase offsets for DFBx2 card address",
+                        self.addr_vector[idx], tc.ENDC)
 
                     self.crate_widgets[idx].dfbx2_widget3.resetALLphase()
                 if val == "BAD16":
-                    log.debug(tc.FCTCALL + "reset phase offsets for BAD16 card address",
-                              self.addr_vector[idx], tc.ENDC)
+                    log.debug(
+                        tc.FCTCALL +
+                        "reset phase offsets for BAD16 card address",
+                        self.addr_vector[idx], tc.ENDC)
 
                     self.crate_widgets[idx].badrap_widget3.resetALLphase()
         else:
 
-            log.info(
-                tc.INIT + "cycle power to crate through EMU: power OFF", tc.ENDC)
+            log.info(tc.INIT + "cycle power to crate through EMU: power OFF",
+                     tc.ENDC)
 
-            self.crate_power.setStyleSheet(
-                "background-color: #" + tc.red + ";")
+            self.crate_power.setStyleSheet("background-color: #" + tc.red +
+                                           ";")
             self.crate_power.setText('crate power OFF')
             self.emu.powerOff()
         time.sleep(sleep_s)
@@ -1516,16 +930,17 @@ class Cringe(QtWidgets.QWidget):
 
     def send_ALL_globals(self):
 
-        log.debug(tc.INIT + tc.BOLD +
-                  "send ALL globals to ALL cards:", tc.ENDC)
+        log.debug(tc.INIT + tc.BOLD + "send ALL globals to ALL cards:",
+                  tc.ENDC)
 
         self.send_all_sys_globals()
         self.send_all_class_globals()
 
     def send_ALL_states_chns(self, resync=False):
 
-        log.debug(tc.INIT + tc.BOLD +
-                  "send ALL states & channels to DFB/BAD cards:", tc.ENDC)
+        log.debug(
+            tc.INIT + tc.BOLD + "send ALL states & channels to DFB/BAD cards:",
+            tc.ENDC)
 
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
@@ -1534,38 +949,27 @@ class Cringe(QtWidgets.QWidget):
                 log.debug(tc.INIT + "send ALL states to DFBCLK card address",
                           self.addr_vector[idx], ":", tc.ENDC)
 
-                self.crate_widgets[idx].dfbclk_widget1.master_vector.chn_send.click(
-                )
+                self.crate_widgets[
+                    idx].dfbclk_widget1.master_vector.chn_send.click()
             if val == "DFBx2":
 
                 log.debug(tc.INIT + "send ALL states to DFBx2 card address",
                           self.addr_vector[idx], ", channel 1:", tc.ENDC)
-                self.crate_widgets[idx].dfbx2_widget1.master_vector.chn_send.click(
-                )
+                self.crate_widgets[
+                    idx].dfbx2_widget1.master_vector.chn_send.click()
 
                 log.debug(tc.INIT + "send ALL states to DFBx2 card address",
                           self.addr_vector[idx], ", channel 2:", tc.ENDC)
 
-                self.crate_widgets[idx].dfbx2_widget2.master_vector.chn_send.click(
-                )
-            if val == "DFBs":
+                self.crate_widgets[
+                    idx].dfbx2_widget2.master_vector.chn_send.click()
 
-                log.debug(tc.INIT + "send ALL states to SCREAM card address",
-                          self.addr_vector[idx], ", channel 1:", tc.ENDC)
-                self.crate_widgets[idx].dfbs_widget1.master_vector.chn_send.click(
-                )
-
-                log.debug(tc.INIT + "send ALL states to SCREAM card address",
-                          self.addr_vector[idx], ", channel 2:", tc.ENDC)
-
-                self.crate_widgets[idx].dfbs_widget2.master_vector.chn_send.click(
-                )
             if val == "BAD16":
 
                 log.debug(tc.INIT + "send channels to BAD16 card address",
                           self.addr_vector[idx], ":", tc.ENDC)
-                self.crate_widgets[idx].badrap_widget1.master_vector.chn_send.click(
-                )
+                self.crate_widgets[
+                    idx].badrap_widget1.master_vector.chn_send.click()
 
                 log.debug(tc.INIT + "send ALL states to BAD16 card address",
                           self.addr_vector[idx], ":", tc.ENDC)
@@ -1576,33 +980,32 @@ class Cringe(QtWidgets.QWidget):
 
     def phcal_system(self, resync=True):
 
-        log.debug(tc.INIT + tc.BOLD +
-                  "auto phase calibrate all DFB/BAD cards:", tc.ENDC)
+        log.debug(
+            tc.INIT + tc.BOLD + "auto phase calibrate all DFB/BAD cards:",
+            tc.ENDC)
 
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if val == "DFBCLK":
-                # 				print
-                # 				print tc.INIT + "auto calibrate DFBCLK card address",self.addr_vector[idx],":", tc.ENDC
+                #               print
+                #               print tc.INIT + "auto calibrate DFBCLK card address",self.addr_vector[idx],":", tc.ENDC
                 self.crate_widgets[idx].dfbclk_widget3.autocal.click()
             if val == "DFBx2":
-                # 				print
-                # 				print tc.INIT + "auto calibrate DFBx2 card address",self.addr_vector[idx], tc.ENDC
+                #               print
+                #               print tc.INIT + "auto calibrate DFBx2 card address",self.addr_vector[idx], tc.ENDC
                 self.crate_widgets[idx].dfbx2_widget3.autocal.click()
-            if val == "DFBs":
-                # 				print
-                # 				print tc.INIT + "auto calibrate DFB SCREAM card address",self.addr_vector[idx], tc.ENDC
-                self.crate_widgets[idx].dfbs_widget3.autocal.click()
+
             if val == "BAD16":
-                # 				print
-                # 				print tc.INIT + "auto calibrate BAD16 card address",self.addr_vector[idx],":", tc.ENDC
+                #               print
+                #               print tc.INIT + "auto calibrate BAD16 card address",self.addr_vector[idx],":", tc.ENDC
                 self.crate_widgets[idx].badrap_widget3.autocal.click()
         if resync:
             self.system_resync()
 
     def system_resync(self):
 
-        log.debug(tc.INIT + "resynchronize ALL cards AND SENDING LSYNC:", tc.ENDC)
+        log.debug(tc.INIT + "resynchronize ALL cards AND SENDING LSYNC:",
+                  tc.ENDC)
 
         self.send_CLK_globals()
         for idx, val in enumerate(self.class_vector):
@@ -1615,175 +1018,175 @@ class Cringe(QtWidgets.QWidget):
         self.locked = self.server_lock.isChecked()
         if self.locked == 0:
             message = "restore"
-            self.server_lock.setStyleSheet(
-                "background-color: #" + tc.green + ";")
+            self.server_lock.setStyleSheet("background-color: #" + tc.green +
+                                           ";")
             self.server_lock.setText('server LOCK OFF')
 
             log.debug(tc.INIT + "critical parameter lock out disengaged:")
 
             log.debug(
-                tc.WARNING + "auto re-sync engaged for delay parameter changes:", tc.ENDC)
+                tc.WARNING +
+                "auto re-sync engaged for delay parameter changes:", tc.ENDC)
 
             log.debug(
-                tc.FAIL + "changing SYSTEM globals, re-sync, or send mode may crash SERVER (if running):", tc.ENDC)
+                tc.FAIL +
+                "changing SYSTEM globals, re-sync, or send mode may crash SERVER (if running):",
+                tc.ENDC)
 
         else:
             message = "limit"
-            self.server_lock.setStyleSheet(
-                "background-color: #" + tc.red + ";")
+            self.server_lock.setStyleSheet("background-color: #" + tc.red +
+                                           ";")
             self.server_lock.setText('server LOCK ON')
 
             log.debug(
-                tc.INIT + "critical parameter lock out engaged for SERVER keep alive:", tc.ENDC)
+                tc.INIT +
+                "critical parameter lock out engaged for SERVER keep alive:",
+                tc.ENDC)
 
             log.debug(
-                tc.WARNING + "auto re-sync disengaged for delay parameter changes:", tc.ENDC)
+                tc.WARNING +
+                "auto re-sync disengaged for delay parameter changes:",
+                tc.ENDC)
 
-        self.sys_glob_hdr_widget.setEnabled(not(self.locked))
-        self.sendsetup.setEnabled(not(self.locked))
-        self.NSAMP_spin.setEnabled(not(self.locked))
-        self.dfbclk_xpt_mode.setEnabled(not(self.locked))
-        self.dfbx2_xpt_mode.setEnabled(not(self.locked))
+        self.sys_glob_hdr_widget.setEnabled(not (self.locked))
+        self.sendsetup.setEnabled(not (self.locked))
+        self.NSAMP_spin.setEnabled(not (self.locked))
+        self.dfbclk_xpt_mode.setEnabled(not (self.locked))
+        self.dfbx2_xpt_mode.setEnabled(not (self.locked))
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if val == "DFBCLK":
                 log.debug(tc.FCTCALL + message, "SEND MODE on", val, "card:",
                           self.slot_vector[idx], "/", self.card_addr, tc.ENDC)
 
-                # 				self.crate_widgets[idx].dfbclk_widget1.master_vector.data_packet.setEnabled(not(self.locked))
+                #               self.crate_widgets[idx].dfbclk_widget1.master_vector.data_packet.setEnabled(not(self.locked))
                 if self.locked == 1:
-                    self.crate_widgets[idx].dfbclk_widget1.master_vector.data_packet.setCurrentIndex(
-                        0)
-                    self.crate_widgets[idx].dfbclk_widget1.master_vector.data_packet.removeItem(
-                        3)
-                    self.crate_widgets[idx].dfbclk_widget1.master_vector.data_packet.removeItem(
-                        2)
-                    for i in range(self.seqln):
-                        self.crate_widgets[idx].dfbclk_widget1.state_vectors[i].data_packet.removeItem(
+                    self.crate_widgets[
+                        idx].dfbclk_widget1.master_vector.data_packet.setCurrentIndex(
+                            0)
+                    self.crate_widgets[
+                        idx].dfbclk_widget1.master_vector.data_packet.removeItem(
                             3)
-                        self.crate_widgets[idx].dfbclk_widget1.state_vectors[i].data_packet.removeItem(
+                    self.crate_widgets[
+                        idx].dfbclk_widget1.master_vector.data_packet.removeItem(
                             2)
-                else:
-                    self.crate_widgets[idx].dfbclk_widget1.master_vector.data_packet.addItem(
-                        'FBB, FBA')
-                    self.crate_widgets[idx].dfbclk_widget1.master_vector.data_packet.addItem(
-                        'test pattern')
                     for i in range(self.seqln):
-                        self.crate_widgets[idx].dfbclk_widget1.state_vectors[i].data_packet.addItem(
+                        self.crate_widgets[idx].dfbclk_widget1.state_vectors[
+                            i].data_packet.removeItem(3)
+                        self.crate_widgets[idx].dfbclk_widget1.state_vectors[
+                            i].data_packet.removeItem(2)
+                else:
+                    self.crate_widgets[
+                        idx].dfbclk_widget1.master_vector.data_packet.addItem(
                             'FBB, FBA')
-                        self.crate_widgets[idx].dfbclk_widget1.state_vectors[i].data_packet.addItem(
+                    self.crate_widgets[
+                        idx].dfbclk_widget1.master_vector.data_packet.addItem(
                             'test pattern')
-                    # 						self.crate_widgets[idx].dfbclk_widget1.state_vectors[i].data_packet.setEnabled(not(self.locked))
+                    for i in range(self.seqln):
+                        self.crate_widgets[idx].dfbclk_widget1.state_vectors[
+                            i].data_packet.addItem('FBB, FBA')
+                        self.crate_widgets[idx].dfbclk_widget1.state_vectors[
+                            i].data_packet.addItem('test pattern')
+                    #                       self.crate_widgets[idx].dfbclk_widget1.state_vectors[i].data_packet.setEnabled(not(self.locked))
             if val == "DFBx2":
-                log.debug(tc.FCTCALL + message, "SEND MODE on both channels of",
-                          val, "card:", self.slot_vector[idx], "/", self.card_addr, tc.ENDC)
+                log.debug(tc.FCTCALL + message,
+                          "SEND MODE on both channels of", val, "card:",
+                          self.slot_vector[idx], "/", self.card_addr, tc.ENDC)
 
                 if self.locked == 1:
-                    self.crate_widgets[idx].dfbx2_widget1.master_vector.data_packet.setCurrentIndex(
-                        0)
-                    self.crate_widgets[idx].dfbx2_widget1.master_vector.data_packet.removeItem(
-                        3)
-                    self.crate_widgets[idx].dfbx2_widget1.master_vector.data_packet.removeItem(
-                        2)
-                    self.crate_widgets[idx].dfbx2_widget2.master_vector.data_packet.setCurrentIndex(
-                        0)
-                    self.crate_widgets[idx].dfbx2_widget2.master_vector.data_packet.removeItem(
-                        3)
-                    self.crate_widgets[idx].dfbx2_widget2.master_vector.data_packet.removeItem(
-                        2)
-                    for i in range(self.seqln):
-                        self.crate_widgets[idx].dfbx2_widget1.state_vectors[i].data_packet.removeItem(
+                    self.crate_widgets[
+                        idx].dfbx2_widget1.master_vector.data_packet.setCurrentIndex(
+                            0)
+                    self.crate_widgets[
+                        idx].dfbx2_widget1.master_vector.data_packet.removeItem(
                             3)
-                        self.crate_widgets[idx].dfbx2_widget1.state_vectors[i].data_packet.removeItem(
+                    self.crate_widgets[
+                        idx].dfbx2_widget1.master_vector.data_packet.removeItem(
                             2)
-                        self.crate_widgets[idx].dfbx2_widget2.state_vectors[i].data_packet.removeItem(
+                    self.crate_widgets[
+                        idx].dfbx2_widget2.master_vector.data_packet.setCurrentIndex(
+                            0)
+                    self.crate_widgets[
+                        idx].dfbx2_widget2.master_vector.data_packet.removeItem(
                             3)
-                        self.crate_widgets[idx].dfbx2_widget2.state_vectors[i].data_packet.removeItem(
+                    self.crate_widgets[
+                        idx].dfbx2_widget2.master_vector.data_packet.removeItem(
                             2)
-                else:
-                    self.crate_widgets[idx].dfbx2_widget1.master_vector.data_packet.addItem(
-                        'FBB, FBA')
-                    self.crate_widgets[idx].dfbx2_widget1.master_vector.data_packet.addItem(
-                        'test pattern')
-                    self.crate_widgets[idx].dfbx2_widget2.master_vector.data_packet.addItem(
-                        'FBB, FBA')
-                    self.crate_widgets[idx].dfbx2_widget2.master_vector.data_packet.addItem(
-                        'test pattern')
                     for i in range(self.seqln):
-                        self.crate_widgets[idx].dfbx2_widget1.state_vectors[i].data_packet.addItem(
-                            'FBB, FBA')
-                        self.crate_widgets[idx].dfbx2_widget1.state_vectors[i].data_packet.addItem(
-                            'test pattern')
-                        self.crate_widgets[idx].dfbx2_widget2.state_vectors[i].data_packet.addItem(
-                            'FBB, FBA')
-                        self.crate_widgets[idx].dfbx2_widget2.state_vectors[i].data_packet.addItem(
-                            'test pattern')
-            if val == "DFBs":
-                log.debug(tc.FCTCALL + message, "SEND MODE on both channels of",
-                          val, "card:", self.slot_vector[idx], "/", self.card_addr, tc.ENDC)
-
-                if self.locked == 1:
-                    self.crate_widgets[idx].dfbs_widget1.master_vector.data_packet.setCurrentIndex(
-                        0)
-                    self.crate_widgets[idx].dfbs_widget1.master_vector.data_packet.removeItem(
-                        3)
-                    self.crate_widgets[idx].dfbs_widget1.master_vector.data_packet.removeItem(
-                        2)
-                    self.crate_widgets[idx].dfbs_widget2.master_vector.data_packet.setCurrentIndex(
-                        0)
-                    self.crate_widgets[idx].dfbs_widget2.master_vector.data_packet.removeItem(
-                        3)
-                    self.crate_widgets[idx].dfbs_widget2.master_vector.data_packet.removeItem(
-                        2)
+                        self.crate_widgets[idx].dfbx2_widget1.state_vectors[
+                            i].data_packet.removeItem(3)
+                        self.crate_widgets[idx].dfbx2_widget1.state_vectors[
+                            i].data_packet.removeItem(2)
+                        self.crate_widgets[idx].dfbx2_widget2.state_vectors[
+                            i].data_packet.removeItem(3)
+                        self.crate_widgets[idx].dfbx2_widget2.state_vectors[
+                            i].data_packet.removeItem(2)
                 else:
-                    self.crate_widgets[idx].dfbs_widget1.master_vector.data_packet.addItem(
-                        'FBB, FBA')
-                    self.crate_widgets[idx].dfbs_widget1.master_vector.data_packet.addItem(
-                        'test pattern')
-                    self.crate_widgets[idx].dfbs_widget2.master_vector.data_packet.addItem(
-                        'FBB, FBA')
-                    self.crate_widgets[idx].dfbs_widget2.master_vector.data_packet.addItem(
-                        'test pattern')
+                    self.crate_widgets[
+                        idx].dfbx2_widget1.master_vector.data_packet.addItem(
+                            'FBB, FBA')
+                    self.crate_widgets[
+                        idx].dfbx2_widget1.master_vector.data_packet.addItem(
+                            'test pattern')
+                    self.crate_widgets[
+                        idx].dfbx2_widget2.master_vector.data_packet.addItem(
+                            'FBB, FBA')
+                    self.crate_widgets[
+                        idx].dfbx2_widget2.master_vector.data_packet.addItem(
+                            'test pattern')
+                    for i in range(self.seqln):
+                        self.crate_widgets[idx].dfbx2_widget1.state_vectors[
+                            i].data_packet.addItem('FBB, FBA')
+                        self.crate_widgets[idx].dfbx2_widget1.state_vectors[
+                            i].data_packet.addItem('test pattern')
+                        self.crate_widgets[idx].dfbx2_widget2.state_vectors[
+                            i].data_packet.addItem('FBB, FBA')
+                        self.crate_widgets[idx].dfbx2_widget2.state_vectors[
+                            i].data_packet.addItem('test pattern')
 
     def send_all_sys_globals(self):
 
-        log.debug(tc.INIT + tc.BOLD +
-                  "send system globals to all cards:", tc.ENDC)
+        log.debug(tc.INIT + tc.BOLD + "send system globals to all cards:",
+                  tc.ENDC)
 
         self.send_CLK_globals()
         log.debug(
-            tc.INIT + "send system globals to DFBCLK (DFB CH 1), DFB, and BAD16 cards:", tc.ENDC)
+            tc.INIT +
+            "send system globals to DFBCLK (DFB CH 1), DFB, and BAD16 cards:",
+            tc.ENDC)
 
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if (val == "DFBCLK"):
-                log.debug(
-                    tc.FCTCALL + "send SEQLN parameter to DFB CH1 on", val, "card:", tc.ENDC)
+                log.debug(tc.FCTCALL + "send SEQLN parameter to DFB CH1 on",
+                          val, "card:", tc.ENDC)
 
                 LED = self.crate_widgets[idx].LED
                 ST = self.crate_widgets[idx].ST
                 self.send_dfb_wreg7(LED, ST, self.card_addr)
             if (val == "DFBx2"):
-                log.debug(tc.FCTCALL + "send SEQLN parameter to",
-                          val, "card:", tc.ENDC)
+                log.debug(tc.FCTCALL + "send SEQLN parameter to", val, "card:",
+                          tc.ENDC)
 
                 LED = self.crate_widgets[idx].LED
                 ST = self.crate_widgets[idx].ST
                 self.send_dfb_wreg7(LED, ST, self.card_addr)
             if val == ("BAD16"):
-                log.debug(tc.FCTCALL + "send SEQLN parameter to",
-                          val, "card:", tc.ENDC)
+                log.debug(tc.FCTCALL + "send SEQLN parameter to", val, "card:",
+                          tc.ENDC)
 
                 LED = self.crate_widgets[idx].LED
                 ST = self.crate_widgets[idx].ST
                 INT = self.crate_widgets[idx].INT
                 self.send_bad16_wreg0(ST, LED, INT, self.card_addr)
-            # 				self.crate_widgets[idx].send_class_globals(self.bad_wreg0)
+            #               self.crate_widgets[idx].send_class_globals(self.bad_wreg0)
 
     def send_CLK_globals(self):
 
         log.debug(
-            tc.INIT + "send system globals to DFBCLK card (clock controller):", tc.ENDC)
+            tc.INIT + "send system globals to DFBCLK card (clock controller):",
+            tc.ENDC)
 
         log.debug(tc.FCTCALL + "send LSYNC parameter to CLK:", tc.ENDC)
         self.crate_widgets[0].dfbclk_widget2.send_wreg2()
@@ -1794,14 +1197,16 @@ class Cringe(QtWidgets.QWidget):
         dirname = os.path.expanduser("~/.cringe")
         if not os.path.isdir(dirname):
             os.mkdir(dirname)
-        globals = {"lsync": self.lsync,
-                   "SETT": self.SETT,
-                   "seqln": self.seqln,
-                   "NSAMP": self.NSAMP,
-                   "propagationdelay": self.prop_delay,
-                   "carddelay": self.dfb_delay,
-                   "XPT": self.dfbx2_XPT,
-                   "testpattern": self.TP}
+        globals = {
+            "lsync": self.lsync,
+            "SETT": self.SETT,
+            "seqln": self.seqln,
+            "NSAMP": self.NSAMP,
+            "propagationdelay": self.prop_delay,
+            "carddelay": self.dfb_delay,
+            "XPT": self.dfbx2_XPT,
+            "testpattern": self.TP
+        }
         for k, v in list(globals.items()):
             filename = os.path.join(dirname, k)
             log.debug("Writing {}={} to: {}".format(k, v, filename))
@@ -1816,8 +1221,8 @@ class Cringe(QtWidgets.QWidget):
 
     def send_all_class_globals(self):
 
-        log.debug(tc.INIT + tc.BOLD +
-                  "send class globals to all cards:", tc.ENDC)
+        log.debug(tc.INIT + tc.BOLD + "send class globals to all cards:",
+                  tc.ENDC)
 
         self.send_dfb_class_globals()
         self.send_bad_class_globals()
@@ -1826,52 +1231,41 @@ class Cringe(QtWidgets.QWidget):
         self.send_TP()
 
     def send_dfb_class_globals(self):
-        # 		print
-        # 		print tc.INIT + "send class globals to DFB cards:", tc.ENDC
-        # 		self.dfbclk_wreg6 = (6 << 25) | (self.PS << 24) | (self.dfbclk_XPT << 21) | (self.CLK << 20) | self.NSAMP
-        # 		self.dfbx2_wreg6 = (6 << 25) | (self.PS << 24) | (self.dfbx2_XPT << 21) | self.NSAMP
-        # 		self.dfbclk_wreg6 = (6 << 25) | (self.PS << 24) | (self.dfbclk_XPT << 21) | (self.CLK << 20) | (self.RLDpos << 16) | (self.ARLsense << 12) |(self.RLDneg << 8) | self.NSAMP
-        # 		self.dfbx2_wreg6 = (6 << 25) | (self.PS << 24) | (self.dfbx2_XPT << 21) | (self.RLDpos << 16) | (self.ARLsense << 12) |(self.RLDneg << 8) | self.NSAMP
-        # 		self.dfb_wreg7 = (7 << 25) | (self.prop_delay << 18) | (self.dfb_delay << 14) | (self.seqln << 8) | self.SETT
+        #       print
+        #       print tc.INIT + "send class globals to DFB cards:", tc.ENDC
+        #       self.dfbclk_wreg6 = (6 << 25) | (self.PS << 24) | (self.dfbclk_XPT << 21) | (self.CLK << 20) | self.NSAMP
+        #       self.dfbx2_wreg6 = (6 << 25) | (self.PS << 24) | (self.dfbx2_XPT << 21) | self.NSAMP
+        #       self.dfbclk_wreg6 = (6 << 25) | (self.PS << 24) | (self.dfbclk_XPT << 21) | (self.CLK << 20) | (self.RLDpos << 16) | (self.ARLsense << 12) |(self.RLDneg << 8) | self.NSAMP
+        #       self.dfbx2_wreg6 = (6 << 25) | (self.PS << 24) | (self.dfbx2_XPT << 21) | (self.RLDpos << 16) | (self.ARLsense << 12) |(self.RLDneg << 8) | self.NSAMP
+        #       self.dfb_wreg7 = (7 << 25) | (self.prop_delay << 18) | (self.dfb_delay << 14) | (self.seqln << 8) | self.SETT
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if val == "DFBCLK":
                 log.debug(
-                    tc.FCTCALL + "send DFB class globals to DFBCLK card:", tc.ENDC)
+                    tc.FCTCALL + "send DFB class globals to DFBCLK card:",
+                    tc.ENDC)
 
                 LED = self.crate_widgets[idx].LED
                 ST = self.crate_widgets[idx].ST
                 self.send_dfbclk_wreg6(self.card_addr)
                 self.send_dfb_wreg7(LED, ST, self.card_addr)
             if val == "DFBx2":
-                log.debug(
-                    tc.FCTCALL + "send DFB class globals to DFBx2 card:", tc.ENDC)
+                log.debug(tc.FCTCALL + "send DFB class globals to DFBx2 card:",
+                          tc.ENDC)
 
                 LED = self.crate_widgets[idx].LED
                 ST = self.crate_widgets[idx].ST
                 self.send_dfbx2_wreg6(self.card_addr)
                 self.send_dfb_wreg7(LED, ST, self.card_addr)
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send DFB class globals to DFBscream card:", tc.ENDC)
-
-                self.crate_widgets[idx].send_global("XPT", self.dfbx2_XPT)
-                self.crate_widgets[idx].send_global("TP", self.TP)
-                self.crate_widgets[idx].send_global("NSAMP", self.NSAMP)
-                self.crate_widgets[idx].send_global("SETT", self.SETT)
-                self.crate_widgets[idx].send_global("PROP", self.prop_delay)
-                self.crate_widgets[idx].send_global("CARD", self.dfb_delay)
-                self.crate_widgets[idx].send_card_globals()
-                self.crate_widgets[idx].send_channel_globals()
 
     def send_bad_class_globals(self):
-        # 		print
-        # 		print tc.INIT + "send BAD16 class globals to all BAD16 cards:", tc.ENDC
+        #       print
+        #       print tc.INIT + "send BAD16 class globals to all BAD16 cards:", tc.ENDC
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if val == "BAD16":
-                log.debug(
-                    tc.FCTCALL + "send BAD class globals to BAD16 card:", tc.ENDC)
+                log.debug(tc.FCTCALL + "send BAD class globals to BAD16 card:",
+                          tc.ENDC)
 
                 LED = self.crate_widgets[idx].LED
                 ST = self.crate_widgets[idx].ST
@@ -1879,96 +1273,87 @@ class Cringe(QtWidgets.QWidget):
                 self.send_bad16_wreg0(ST, LED, INT, self.card_addr)
 
     def send_triangle(self):
-        # 		print
-        # 		print tc.INIT + "send triangle parameters to DFB, and BAD16 cards:", tc.ENDC
+        #       print
+        #       print tc.INIT + "send triangle parameters to DFB, and BAD16 cards:", tc.ENDC
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if val == ("DFBCLK"):
                 log.debug(
-                    tc.FCTCALL + "send triangle parameters to DFB CH1 on DFBCLK card:", tc.ENDC)
+                    tc.FCTCALL +
+                    "send triangle parameters to DFB CH1 on DFBCLK card:",
+                    tc.ENDC)
 
                 self.send_wreg0(1)
                 GR = self.crate_widgets[idx].dfbclk_widget1.GR
                 self.send_dfb_wreg4(GR, self.card_addr)
             if val == ("DFBx2"):
                 log.debug(
-                    tc.FCTCALL + "send triangle parameters to DFB CH1 on DFBx2 card:", tc.ENDC)
+                    tc.FCTCALL +
+                    "send triangle parameters to DFB CH1 on DFBx2 card:",
+                    tc.ENDC)
                 self.send_wreg0(1)
                 GR = self.crate_widgets[idx].dfbx2_widget1.GR
                 self.send_dfb_wreg4(GR, self.card_addr)
                 log.debug(
-                    tc.FCTCALL + "send triangle parameters to DFB CH2 on DFBx2 card:", tc.ENDC)
+                    tc.FCTCALL +
+                    "send triangle parameters to DFB CH2 on DFBx2 card:",
+                    tc.ENDC)
 
                 self.send_wreg0(2)
                 GR = self.crate_widgets[idx].dfbx2_widget2.GR
                 self.send_dfb_wreg4(GR, self.card_addr)
-            if val == ("DFBs"):
-                log.debug(
-                    tc.FCTCALL + "send triangle parameters to SCREAM card:", tc.ENDC)
 
-                self.crate_widgets[idx].send_triangle("dwell", self.dwell_val)
-                self.crate_widgets[idx].send_triangle("range", self.range_val)
-                self.crate_widgets[idx].send_triangle("step", self.step_val)
             if val == ("BAD16"):
                 log.debug(
-                    tc.FCTCALL + "send triangle parameters to BAD16 card:", tc.ENDC)
+                    tc.FCTCALL + "send triangle parameters to BAD16 card:",
+                    tc.ENDC)
 
                 self.send_bad16_wreg1()
 
     def send_ARL(self):
-        # 		print
-        # 		print tc.INIT + "send ARL parameters to DFB cards:", tc.ENDC
+        #       print
+        #       print tc.INIT + "send ARL parameters to DFB cards:", tc.ENDC
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if (val == "DFBCLK" or val == "DFBx2"):
-                log.debug(tc.FCTCALL + "send ARL parameters to",
-                          val, "card:", tc.ENDC)
+                log.debug(tc.FCTCALL + "send ARL parameters to", val, "card:",
+                          tc.ENDC)
 
                 self.send_dfb_GPI16()
                 self.send_dfb_GPI17()
                 self.send_dfb_GPI18()
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send ARL parameters to SCREAM card:", tc.ENDC)
-
-                self.crate_widgets[idx].send_ARL("ARLsense", self.ARLsense)
-                self.crate_widgets[idx].send_ARL("RLDpos", self.RLDpos)
-                self.crate_widgets[idx].send_ARL("RLDneg", self.RLDneg)
 
     def send_TP(self):
-        # 		print
-        # 		print tc.INIT + "send test pattern parameters to DFB cards:", tc.ENDC
+        #       print
+        #       print tc.INIT + "send test pattern parameters to DFB cards:", tc.ENDC
         for idx, val in enumerate(self.class_vector):
             self.card_addr = self.addr_vector[idx]
             if (val == "DFBCLK" or val == "DFBx2"):
-                log.debug(tc.FCTCALL + "send test pattern parameters to",
-                          val, "card:", tc.ENDC)
+                log.debug(tc.FCTCALL + "send test pattern parameters to", val,
+                          "card:", tc.ENDC)
 
                 self.send_GPI5()
                 self.send_GPI6()
                 self.send_GPI4()
-            if val == "DFBs":
-                log.debug(
-                    tc.FCTCALL + "send test pattern parameters to SCREAM card:", tc.ENDC)
 
-                self.crate_widgets[idx].send_global("TP", self.TP)
 
-    '''	child called methods '''
+    ''' child called methods '''
 
     def broadcast_channel(self, state, var):
-        # 		print "BROADCAST CHANNEL:"
-        # 		print
+        #       print "BROADCAST CHANNEL:"
+        #       print
         for idx, val in enumerate(self.class_vector):
             addr = str(self.addr_vector[idx])
             slot = str(self.slot_vector[idx])
-            # 			if (val == "DFBCLK"):
-            # 				print tc.FCTCALL + "broadcast to", val,"card:", tc.ENDC
-            # 				print
-            # 				self.crate_widgets[idx].dfbclk_widget1.triA_changed(state, True)
+            #           if (val == "DFBCLK"):
+            #               print tc.FCTCALL + "broadcast to", val,"card:", tc.ENDC
+            #               print
+            #               self.crate_widgets[idx].dfbclk_widget1.triA_changed(state, True)
             if val == "DFBCLK":
                 if self.crate_widgets[idx].dfbclk_widget1.MVRX:
-                    log.debug(tc.FCTCALL + "broadcast to", val, "card", slot +
-                              "/" + addr + "/1", "(slot/addr/ch):", var, tc.ENDC)
+                    log.debug(tc.FCTCALL + "broadcast to", val, "card",
+                              slot + "/" + addr + "/1", "(slot/addr/ch):", var,
+                              tc.ENDC)
 
                     if var == "triA":
                         self.crate_widgets[idx].dfbclk_widget1.triA_changed(
@@ -1977,26 +1362,33 @@ class Cringe(QtWidgets.QWidget):
                         self.crate_widgets[idx].dfbclk_widget1.triB_changed(
                             state, True)
                     if var == "a2d_lp_spin":
-                        self.crate_widgets[idx].dfbclk_widget1.a2d_lockpt_spin_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbclk_widget1.a2d_lockpt_spin_changed(
+                                state, True)
                     if var == "a2d_lp_slider":
-                        self.crate_widgets[idx].dfbclk_widget1.a2d_lockpt_slider_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbclk_widget1.a2d_lockpt_slider_changed(
+                                state, True)
                     if var == "d2a_A_spin":
-                        self.crate_widgets[idx].dfbclk_widget1.d2a_A_spin_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbclk_widget1.d2a_A_spin_changed(
+                                state, True)
                     if var == "d2a_A_slider":
-                        self.crate_widgets[idx].dfbclk_widget1.d2a_A_slider_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbclk_widget1.d2a_A_slider_changed(
+                                state, True)
                     if var == "d2a_B_spin":
-                        self.crate_widgets[idx].dfbclk_widget1.d2a_B_spin_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbclk_widget1.d2a_B_spin_changed(
+                                state, True)
                     if var == "d2a_B_slider":
-                        self.crate_widgets[idx].dfbclk_widget1.d2a_B_slider_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbclk_widget1.d2a_B_slider_changed(
+                                state, True)
                     if var == "SM":
-                        self.crate_widgets[idx].dfbclk_widget1.data_packet_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbclk_widget1.data_packet_changed(
+                                state, True)
                     if var == "P":
                         self.crate_widgets[idx].dfbclk_widget1.P_spin_changed(
                             state, True)
@@ -2020,8 +1412,9 @@ class Cringe(QtWidgets.QWidget):
                             state, True)
             if val == "DFBx2":
                 if self.crate_widgets[idx].dfbx2_widget1.MVRX:
-                    log.debug(tc.FCTCALL + "broadcast to", val, "card", slot +
-                              "/" + addr + "/1", "(slot/addr/ch):", var, tc.ENDC)
+                    log.debug(tc.FCTCALL + "broadcast to", val, "card",
+                              slot + "/" + addr + "/1", "(slot/addr/ch):", var,
+                              tc.ENDC)
 
                     if var == "triA":
                         self.crate_widgets[idx].dfbx2_widget1.triA_changed(
@@ -2030,26 +1423,31 @@ class Cringe(QtWidgets.QWidget):
                         self.crate_widgets[idx].dfbx2_widget1.triB_changed(
                             state, True)
                     if var == "a2d_lp_spin":
-                        self.crate_widgets[idx].dfbx2_widget1.a2d_lockpt_spin_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget1.a2d_lockpt_spin_changed(
+                                state, True)
                     if var == "a2d_lp_slider":
-                        self.crate_widgets[idx].dfbx2_widget1.a2d_lockpt_slider_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget1.a2d_lockpt_slider_changed(
+                                state, True)
                     if var == "d2a_A_spin":
-                        self.crate_widgets[idx].dfbx2_widget1.d2a_A_spin_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget1.d2a_A_spin_changed(state, True)
                     if var == "d2a_A_slider":
-                        self.crate_widgets[idx].dfbx2_widget1.d2a_A_slider_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget1.d2a_A_slider_changed(
+                                state, True)
                     if var == "d2a_B_spin":
-                        self.crate_widgets[idx].dfbx2_widget1.d2a_B_spin_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget1.d2a_B_spin_changed(state, True)
                     if var == "d2a_B_slider":
-                        self.crate_widgets[idx].dfbx2_widget1.d2a_B_slider_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget1.d2a_B_slider_changed(
+                                state, True)
                     if var == "SM":
-                        self.crate_widgets[idx].dfbx2_widget1.data_packet_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget1.data_packet_changed(
+                                state, True)
                     if var == "P":
                         self.crate_widgets[idx].dfbx2_widget1.P_spin_changed(
                             state, True)
@@ -2072,8 +1470,9 @@ class Cringe(QtWidgets.QWidget):
                         self.crate_widgets[idx].dfbx2_widget1.lock_channel(
                             state, True)
                 if self.crate_widgets[idx].dfbx2_widget2.MVRX:
-                    log.debug(tc.FCTCALL + "broadcast to", val, "card", slot +
-                              "/" + addr + "/2", "(slot/addr/ch):", var, tc.ENDC)
+                    log.debug(tc.FCTCALL + "broadcast to", val, "card",
+                              slot + "/" + addr + "/2", "(slot/addr/ch):", var,
+                              tc.ENDC)
 
                     if var == "triA":
                         self.crate_widgets[idx].dfbx2_widget2.triA_changed(
@@ -2082,26 +1481,31 @@ class Cringe(QtWidgets.QWidget):
                         self.crate_widgets[idx].dfbx2_widget2.triB_changed(
                             state, True)
                     if var == "a2d_lp_spin":
-                        self.crate_widgets[idx].dfbx2_widget2.a2d_lockpt_spin_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget2.a2d_lockpt_spin_changed(
+                                state, True)
                     if var == "a2d_lp_slider":
-                        self.crate_widgets[idx].dfbx2_widget2.a2d_lockpt_slider_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget2.a2d_lockpt_slider_changed(
+                                state, True)
                     if var == "d2a_A_spin":
-                        self.crate_widgets[idx].dfbx2_widget2.d2a_A_spin_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget2.d2a_A_spin_changed(state, True)
                     if var == "d2a_A_slider":
-                        self.crate_widgets[idx].dfbx2_widget2.d2a_A_slider_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget2.d2a_A_slider_changed(
+                                state, True)
                     if var == "d2a_B_spin":
-                        self.crate_widgets[idx].dfbx2_widget2.d2a_B_spin_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget2.d2a_B_spin_changed(state, True)
                     if var == "d2a_B_slider":
-                        self.crate_widgets[idx].dfbx2_widget2.d2a_B_slider_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget2.d2a_B_slider_changed(
+                                state, True)
                     if var == "SM":
-                        self.crate_widgets[idx].dfbx2_widget2.data_packet_changed(
-                            state, True)
+                        self.crate_widgets[
+                            idx].dfbx2_widget2.data_packet_changed(
+                                state, True)
                     if var == "P":
                         self.crate_widgets[idx].dfbx2_widget2.P_spin_changed(
                             state, True)
@@ -2124,7 +1528,7 @@ class Cringe(QtWidgets.QWidget):
                         self.crate_widgets[idx].dfbx2_widget2.lock_channel(
                             state, True)
 
-    '''	commanding methods '''
+    ''' commanding methods '''
 
     def send_wreg0(self, col):
         log.debug("DFB:WREG0: page register: col", col)
@@ -2133,19 +1537,21 @@ class Cringe(QtWidgets.QWidget):
         self.sendReg(wregval, self.card_addr)
 
     def send_dfb_wreg4(self, GR, addr):
-        log.debug("DFB:WREG4: triangle parameters; time base, dwell, range, step: global relock boolean:",
-                  self.tri_idx, self.dwell_val, self.range_val, self.step_val, GR)
-        self.dfb_wreg4 = (4 << 25) | (self.tri_idx << 24) | (self.dwell_val << 20) | (
-            self.range_val << 16) | (GR << 15) | self.step_val
-        # 		wregval = (4 << 25) | (self.tri_idx << 24) | (self.dwell_val << 20) \
-        # 			| (self.range_val << 16) | self.GR | self.step_val
+        log.debug(
+            "DFB:WREG4: triangle parameters; time base, dwell, range, step: global relock boolean:",
+            self.tri_idx, self.dwell_val, self.range_val, self.step_val, GR)
+        self.dfb_wreg4 = (4 << 25) | (self.tri_idx << 24) | (
+            self.dwell_val << 20) | (self.range_val << 16) | (
+                GR << 15) | self.step_val
+        #       wregval = (4 << 25) | (self.tri_idx << 24) | (self.dwell_val << 20) \
+        #           | (self.range_val << 16) | self.GR | self.step_val
         self.sendReg(self.dfb_wreg4, addr)
 
     def send_dfbclk_wreg6(self, addr):
         log.debug("DFB:WREG6: global parameters: PS, DFBCLK_XPT, CLK, NSAMP:",
                   self.PS, self.dfbclk_XPT, self.CLK, self.NSAMP)
-        wregval = (6 << 25) | (self.PS << 24) | (
-            self.dfbclk_XPT << 21) | (self.CLK << 20) | self.NSAMP
+        wregval = (6 << 25) | (self.PS << 24) | (self.dfbclk_XPT << 21) | (
+            self.CLK << 20) | self.NSAMP
         self.sendReg(wregval, addr)
 
     def send_dfbx2_wreg6(self, addr):
@@ -2156,8 +1562,9 @@ class Cringe(QtWidgets.QWidget):
         self.sendReg(wregval, addr)
 
     def send_dfb_wreg7(self, LED, ST, addr):
-        log.debug("DFB:WREG7: global parameters: LED, ST, prop delay, dfb delay, sequence length, SETT:", LED, ST, self.prop_delay,
-                  self.dfb_delay, self.seqln, self.SETT)
+        log.debug(
+            "DFB:WREG7: global parameters: LED, ST, prop delay, dfb delay, sequence length, SETT:",
+            LED, ST, self.prop_delay, self.dfb_delay, self.seqln, self.SETT)
         wregval = (7 << 25) | (LED << 23) | (ST << 22) | (self.prop_delay << 18) \
             | (self.dfb_delay << 14) | (self.seqln << 8) | self.SETT
         self.sendReg(wregval, addr)
@@ -2165,14 +1572,15 @@ class Cringe(QtWidgets.QWidget):
     def send_bad16_wreg0(self, ST, LED, INT, addr):
         log.debug("BAD16:WREG0: ST, LED, card delay, INIT, sequence length:",
                   ST, LED, self.bad_delay, INT, self.seqln)
-        # 		mask = 0xffebeff
+        #       mask = 0xffebeff
         wregval = (0 << 25) | (ST << 16) | (LED << 14) | (
             self.bad_delay << 10) | (INT << 8) | self.seqln
         self.sendReg(wregval, addr)
 
     def send_bad16_wreg1(self):
-        log.debug("BAD16:WREG1: triangle parameters time base, dwell, range, step:",
-                  self.tri_idx, self.dwell_val, self.range_val, self.step_val)
+        log.debug(
+            "BAD16:WREG1: triangle parameters time base, dwell, range, step:",
+            self.tri_idx, self.dwell_val, self.range_val, self.step_val)
         self.bad_wreg1 = (1 << 25) | (self.tri_idx << 24) | (
             self.dwell_val << 20) | (self.range_val << 16) | self.step_val
         self.sendReg(self.bad_wreg1, self.card_addr)
@@ -2188,8 +1596,8 @@ class Cringe(QtWidgets.QWidget):
 
     def send_GPI5(self):
         lobytes, hibytes = self.lohibytes()
-        log.debug(
-            "DFB:GPI5: test pattern hi-bytes [31..16]:", hex(hibytes)[2:].zfill(4))
+        log.debug("DFB:GPI5: test pattern hi-bytes [31..16]:",
+                  hex(hibytes)[2:].zfill(4))
         wreg = 5 << 17
         wregval = wreg | hibytes
         self.sendReg(wregval, self.card_addr)
@@ -2238,8 +1646,8 @@ class Cringe(QtWidgets.QWidget):
 
     def send_GPI6(self):
         lobytes, hibytes = self.lohibytes()
-        log.debug(
-            "DFB:GPI6: test pattern lo-bytes [15..0]:", hex(lobytes)[2:].zfill(4))
+        log.debug("DFB:GPI6: test pattern lo-bytes [15..0]:",
+                  hex(lobytes)[2:].zfill(4))
         wreg = 6 << 17
         wregval = wreg | lobytes
         self.sendReg(wregval, self.card_addr)
@@ -2263,23 +1671,13 @@ class Cringe(QtWidgets.QWidget):
         self.sendReg(wregval, self.card_addr)
 
     def sendReg(self, wregval, addr):
-        log.debug(tc.COMMAND + "send to address",
-                  addr, ":", tc.BOLD, wregval, tc.ENDC)
-        b0 = (wregval & 0x7f) << 1			# 1st 7 bits shifted up 1
-        b1 = ((wregval >> 7) & 0x7f) << 1	 # 2nd 7 bits shifted up 1
-        b2 = ((wregval >> 14) & 0x7f) << 1	 # 3rd 7 bits shifted up 1
-        b3 = ((wregval >> 21) & 0x7f) << 1	 # 4th 7 bits shifted up 1
-        # Address shifted up 1 bit with address bit set
-        b4 = (addr << 1) + 1
-        msg = struct.pack('BBBBB', b0, b1, b2, b3, b4)
-        self.serialport.write(msg)
-        time.sleep(0.001)
+        write_wreg(self.serialport, wregval, addr)
 
     def saveSettings(self):
         log.debug(tc.FCTCALL + "saving settings in pickle file:", tc.ENDC)
         filename = str(QtWidgets.QFileDialog.getSaveFileName()[0])
         if len(filename) > 0:
-            # 		if (filename != []):
+            #       if (filename != []):
             if filename[-4:] == '.pkl':
                 savename = filename
             else:
@@ -2290,7 +1688,14 @@ class Cringe(QtWidgets.QWidget):
             log.debug(tc.FAIL + "save file cancelled:", tc.ENDC)
 
             return
-        self.filenameEdit.setText(savename)
+        self._save_settings(savename)
+
+    def _save_settings(self,filename):
+        """
+        The non-interactive parts of saveSettings have been split into their own function
+        (this function) so that saving can be commanded from an external script.
+        """
+        self.filenameEdit.setText(filename)
         self.packCrateConfig()
         self.packGlobals()
         self.loadGlobals = self.saveGlobals
@@ -2300,13 +1705,19 @@ class Cringe(QtWidgets.QWidget):
         self.loadTower = self.saveTower
         self.packTune()
         self.loadTune = self.saveTune
-        currentState = {'CrateConfig': self.saveCrateConfig, 'globals': self.saveGlobals, 'classParameters': self.saveClassParameters,
-                        "Tower": self.saveTower, "Tune": self.saveTune}
+        currentState = {
+            'CrateConfig': self.saveCrateConfig,
+            'globals': self.saveGlobals,
+            'classParameters': self.saveClassParameters,
+            "Tower": self.saveTower,
+            "Tune": self.saveTune
+        }
 
-        f = open(savename, "wb")
+        f = open(filename, "wb")
 
         log.debug(
-            tc.FCTCALL + ("Saving current settings in pickle format to %s" % savename), tc.ENDC)
+            tc.FCTCALL + ("Saving current settings in pickle format to %s" % filename), tc.ENDC
+        )
 
         pickle.dump(currentState, f, protocol=0)
         f.close()
@@ -2329,7 +1740,6 @@ class Cringe(QtWidgets.QWidget):
         f = open(self.load_filename, "rb")
         load_sys_config = pickle.load(f)
         f.close()
-
         '''test here for matching crate dimensions
         Vectors are used for build, they represent the structure (cards, addresses, names, location)
         Parameters are settings like a DAC value, or LYSNC or ARL on/off
@@ -2342,14 +1752,16 @@ class Cringe(QtWidgets.QWidget):
         log.debug(tc.INIT + "crate configuration settings (from file):")
 
         log.debug("number of cards in crate: %i" % len(LoadAddressVector))
-        log.debug("Type	Address	Slot")
+        log.debug("Type Address Slot")
         for idx, val in enumerate(LoadClassVector):
-            log.debug(
-                val, "	", LoadAddressVector[idx], "	", LoadSlotVector[idx])
+            log.debug(val, "    ", LoadAddressVector[idx], "    ",
+                      LoadSlotVector[idx])
         log.debug(tc.ENDC)
         if LoadSlotVector != self.slot_vector or LoadAddressVector != self.addr_vector or LoadClassVector != self.class_vector:
             log.debug(
-                tc.FAIL + "load crate configuration does NOT match instantiated crate configuration")
+                tc.FAIL +
+                "load crate configuration does NOT match instantiated crate configuration"
+            )
             log.debug("load configuration aborted" + tc.ENDC)
 
             return
@@ -2362,7 +1774,8 @@ class Cringe(QtWidgets.QWidget):
         self.assertSettings()
 
     def assertSettings(self):
-        log.debug(tc.FCTCALL + ("asserting loaded or last saved settings"), tc.ENDC)
+        log.debug(tc.FCTCALL + ("asserting loaded or last saved settings"),
+                  tc.ENDC)
 
         self.unpackGlobals()
         self.unpackClassParameters()
@@ -2382,31 +1795,31 @@ class Cringe(QtWidgets.QWidget):
 
     def packCrateConfig(self):
         self.saveCrateConfig = {
-            'SlotVector'		:	self.slot_vector,
-            'AddressVector'		:	self.addr_vector,
-            'ClassVector'		:	self.class_vector,
+            'SlotVector': self.slot_vector,
+            'AddressVector': self.addr_vector,
+            'ClassVector': self.class_vector,
         }
 
     def packGlobals(self):
         self.saveGlobals = {
-            'SEQLN'			:	self.seqln,
-            'LSYNC'			:	self.lsync,
-            'SETT'			:	self.SETT,
-            'NSAMP'			:	self.NSAMP,
-            'PROP_DELAY'	:	self.prop_delay,
-            'DFB_DELAY'		:	self.dfb_delay,
-            'DFBx2_XPT'		:	self.dfbx2_XPT,
-            'DFBCLK_XPT'	:	self.dfbclk_XPT,
-            'TP'			:	self.TP,
-            'PS'			:	self.PS,
-            'ARL_SENSE'		:	self.ARLsense,
-            'RLD_POS'		:	self.RLDpos,
-            'RLD_NEG'		:	self.RLDneg,
-            'RLD_TRACK'		:	self.RLD_track_state,
-            'TRI_DWELL'		:	self.dwell_val,
-            'TRI_RANGE'		:	self.range_val,
-            'TRI_STEP'		:	self.step_val,
-            'TRI_IDX'		:	self.tri_idx
+            'SEQLN': self.seqln,
+            'LSYNC': self.lsync,
+            'SETT': self.SETT,
+            'NSAMP': self.NSAMP,
+            'PROP_DELAY': self.prop_delay,
+            'DFB_DELAY': self.dfb_delay,
+            'DFBx2_XPT': self.dfbx2_XPT,
+            'DFBCLK_XPT': self.dfbclk_XPT,
+            'TP': self.TP,
+            'PS': self.PS,
+            'ARL_SENSE': self.ARLsense,
+            'RLD_POS': self.RLDpos,
+            'RLD_NEG': self.RLDneg,
+            'RLD_TRACK': self.RLD_track_state,
+            'TRI_DWELL': self.dwell_val,
+            'TRI_RANGE': self.range_val,
+            'TRI_STEP': self.step_val,
+            'TRI_IDX': self.tri_idx
         }
 
     def unpackGlobals(self):
@@ -2432,8 +1845,9 @@ class Cringe(QtWidgets.QWidget):
     def packClassParameters(self):
         for idx, val in enumerate(self.class_vector):
             self.crate_widgets[idx].packClass()
-            self.saveClassParameters['classParameters%i' %
-                                     idx] = self.crate_widgets[idx].classParameters
+            self.saveClassParameters[
+                'classParameters%i' %
+                idx] = self.crate_widgets[idx].classParameters
 
     def unpackClassParameters(self):
         for idx, val in enumerate(self.class_vector):
@@ -2447,46 +1861,105 @@ class Cringe(QtWidgets.QWidget):
     def unpackTune(self):
         self.tune_widget.unpackState(self.loadTune["TuneParameters"])
 
-    def closeEvent(self,event):
+    def closeEvent(self, event):
         self.saveSettings()
         event.accept()
+
 
 def main():
 
     app = QtWidgets.QApplication(sys.argv)
     app.setStyle("plastique")
-    app.setStyleSheet("""	QPushbutton{font: 10px; padding: 6px}
+    app.setStyleSheet("""   QPushbutton{font: 10px; padding: 6px}
                             QToolButton{font: 10px; padding: 6px}
                             QLineEdit {background-color: #FFFFCC;}
                             QToolTip {background-color: #FFFFCC}""")
 
     class MyParser(argparse.ArgumentParser):
+
         def error(self, message, help=True):
             """override error to print out the help"""
             if help:
                 self.print_help()
-            sys.stderr.write(message+"\n")
+            sys.stderr.write(message + "\n")
             sys.exit(2)
+
     p = MyParser(
-        description='Enter or import crate card details for GUI build: default 8x32 standard configuration')
-    p.add_argument('-A', '--card_address', action='store', dest='addr_vector', type=int, nargs='+',
-                   help='List of hardware addresses of cards, example: -A 1 3 5 7 9 32 33.')
-    p.add_argument('-S', '--slot', action='store', dest='slot_vector', type=int, nargs='+',
-                   help='List of slot positions in crate, example: -S 1 3 4 5 6 10 11')
-    p.add_argument('-C', '--type', action='store', dest='class_vector', type=str, nargs='+',
-                   help='List of card types, example: DFBCLK DFBx2 DFBx2 DFBx2 DFBx2 BAD16 BAD16')
-    p.add_argument('-T', '--tower', action="store", dest="tower_vector", type=str, nargs='+',
-                   help="for tower provide a list of names and addresses, example: -T DB1 13 SAb 4 SQ1b 12")
-    p.add_argument('-F', '--file', action='store', dest='setup_filename', type=str, nargs=1, default="",
-                   help='Setup file from which to extract CRATE configuration, example: -F cringe_save.pkl')
-    p.add_argument('-L', '--load', action='store_true',
-                   help='Use file dialog to load file from which to extract CRATE configuration')
-    p.add_argument('-i', '--interactive', action='store_true', dest='interactive',
+        description=
+        'Enter or import crate card details for GUI build: default 8x32 standard configuration'
+    )
+    p.add_argument(
+        '-A',
+        '--card_address',
+        action='store',
+        dest='addr_vector',
+        type=int,
+        nargs='+',
+        help='List of hardware addresses of cards, example: -A 1 3 5 7 9 32 33.'
+    )
+    p.add_argument(
+        '-S',
+        '--slot',
+        action='store',
+        dest='slot_vector',
+        type=int,
+        nargs='+',
+        help='List of slot positions in crate, example: -S 1 3 4 5 6 10 11')
+    p.add_argument(
+        '-C',
+        '--type',
+        action='store',
+        dest='class_vector',
+        type=str,
+        nargs='+',
+        help=
+        'List of card types, example: DFBCLK DFBx2 DFBx2 DFBx2 DFBx2 BAD16 BAD16'
+    )
+    p.add_argument(
+        '-T',
+        '--tower',
+        action="store",
+        dest="tower_vector",
+        type=str,
+        nargs='+',
+        help=
+        "for tower provide a list of names and addresses, example: -T DB1 13 SAb 4 SQ1b 12"
+    )
+    p.add_argument(
+        '-F',
+        '--file',
+        action='store',
+        dest='setup_filename',
+        type=str,
+        nargs=1,
+        default="",
+        help=
+        'Setup file from which to extract CRATE configuration, example: -F cringe_save.pkl'
+    )
+    p.add_argument(
+        '-L',
+        '--load',
+        action='store_true',
+        help=
+        'Use file dialog to load file from which to extract CRATE configuration'
+    )
+    p.add_argument('-i',
+                   '--interactive',
+                   action='store_true',
+                   dest='interactive',
                    help='Drop into an interactive IPython window')  # ADDED JG
-    p.add_argument('-r', '--raw', action="store_true", dest="raw",
+    p.add_argument('-r',
+                   '--raw',
+                   action="store_true",
+                   dest="raw",
                    help="add the Calibration tab (experimental)")
-    p.add_argument('-D', '--debug', action="store_true",
-                   help="enable debug log level, aka print out EVERYTHING like what values are sent to what registers")
+    p.add_argument(
+        '-D',
+        '--debug',
+        action="store_true",
+        help=
+        "enable debug log level, aka print out EVERYTHING like what values are sent to what registers"
+    )
 
     args = p.parse_args()
 
@@ -2496,16 +1969,19 @@ def main():
 
     if not any(vars(args).values()):
         # this exits
-        p.error(tc.BOLD+"No arguments provided. You probably want -L or -F."+tc.ENDC)
+        p.error(tc.BOLD +
+                "No arguments provided. You probably want -L or -F." + tc.ENDC)
 
     def noneLen(x):
         if x is None:
             return 0
         return len(x)
 
-    if not noneLen(args.addr_vector) == noneLen(args.slot_vector) == noneLen(args.class_vector):
-        p.error(
-            tc.BOLD+"-A, -S and -C must all have the same number of arguments"+tc.ENDC)
+    if not noneLen(args.addr_vector) == noneLen(args.slot_vector) == noneLen(
+            args.class_vector):
+        p.error(tc.BOLD +
+                "-A, -S and -C must all have the same number of arguments" +
+                tc.ENDC)
 
     # -F gives setup_file which takes a filename from the command line
     # -L gets a filename from a open file dialog
@@ -2565,28 +2041,31 @@ def main():
     else:
         argfilename = None
 
-    win = Cringe(
-        addr_vector=addr_vector, slot_vector=slot_vector,
-        class_vector=class_vector, tower_vector=tower_vector,
-        argfilename=argfilename, calibrationtab=args.raw)
+    win = Cringe(addr_vector=addr_vector,
+                 slot_vector=slot_vector,
+                 class_vector=class_vector,
+                 tower_vector=tower_vector,
+                 argfilename=argfilename,
+                 calibrationtab=args.raw)
 
     win.show()
     if args.interactive:
+
         def to_interactive():
-            print("Going to interactive mode. Press ctrl-c to return to ipython")
+            print(
+                "Going to interactive mode. Press ctrl-c to return to ipython")
             while True:
                 app.processEvents()
-                time.sleep(0.01) # prevent cringe from using 100% cpu
-        IPython.start_ipython(
-            argv=[],
-            user_ns={
-                "win":win, 
-                "app":app,
-                "to_interactive": to_interactive
-            }
-        )
+                time.sleep(0.01)  # prevent cringe from using 100% cpu
+
+        IPython.start_ipython(argv=[],
+                              user_ns={
+                                  "win": win,
+                                  "app": app,
+                                  "to_interactive": to_interactive
+                              })
     app.exec_()
+
 
 if __name__ == '__main__':
     main()
-
